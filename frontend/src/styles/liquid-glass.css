@@ -1,0 +1,359 @@
+@import "tailwindcss";
+
+:root {
+  --font-sf: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC",
+    "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --ios-green: #30d158;
+  --ios-yellow: #ffd60a;
+  --ios-red: #ff453a;
+  --ios-blue: #0a84ff;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent !important;
+  font-family: var(--font-sf);
+  letter-spacing: -0.015em;
+  overflow: hidden;
+  user-select: none;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================================
+ * iOS 26 LIQUID GLASS — Hardware DWM Acrylic + Dynamic Specular Rim & Sheen
+ * ============================================================================ */
+
+.lg-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 8px;
+  overflow: hidden;
+  isolation: isolate;
+  transform-origin: 90% 100%;
+  will-change: transform, opacity;
+}
+
+/* Dark Mode — Liquid Glass Optical Tint over DWM Acrylic */
+.lg-shell.theme-dark.style-liquid {
+  background:
+    radial-gradient(125% 70% at 15% -10%, rgba(155, 208, 255, 0.19) 0%, transparent 56%),
+    radial-gradient(90% 60% at 92% 6%, rgba(185, 170, 255, 0.13) 0%, transparent 52%),
+    radial-gradient(85% 60% at 50% 110%, rgba(48, 209, 88, 0.08) 0%, transparent 55%),
+    linear-gradient(162deg, rgba(28, 32, 44, 0.42) 0%, rgba(16, 19, 27, 0.56) 100%);
+  box-shadow:
+    inset 0 1.25px 0.5px rgba(255, 255, 255, 0.38),
+    inset 0 -1px 0.5px rgba(255, 255, 255, 0.10),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+
+/* Light Mode — Liquid Glass Optical Tint over DWM Acrylic */
+.lg-shell.theme-light.style-liquid {
+  background:
+    radial-gradient(115% 65% at 14% -10%, rgba(255, 255, 255, 0.72) 0%, transparent 56%),
+    radial-gradient(85% 55% at 88% 5%, rgba(185, 222, 255, 0.32) 0%, transparent 52%),
+    radial-gradient(80% 58% at 50% 108%, rgba(200, 245, 222, 0.22) 0%, transparent 55%),
+    linear-gradient(162deg, rgba(255, 255, 255, 0.46) 0%, rgba(240, 245, 253, 0.54) 100%);
+  box-shadow:
+    inset 0 1.5px 0.5px rgba(255, 255, 255, 0.96),
+    inset 0 -1px 0.5px rgba(255, 255, 255, 0.48),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.74);
+}
+
+/* Classic iOS 18 Frost Mode */
+.lg-shell.theme-dark.style-frost {
+  background: rgba(28, 28, 30, 0.84);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+.lg-shell.theme-light.style-frost {
+  background: rgba(245, 246, 250, 0.88);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.75);
+}
+
+/* Dynamic pointer-tracking liquid sheen (pure CSS custom property driven, 0 reflows) */
+.lg-pointer-sheen {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: var(--sheen-opacity, 0);
+  transition: opacity 0.3s ease;
+  background: radial-gradient(
+    190px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(255, 255, 255, 0.15),
+    rgba(255, 255, 255, 0.035) 42%,
+    transparent 72%
+  );
+}
+
+.theme-light .lg-pointer-sheen {
+  background: radial-gradient(
+    190px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(255, 255, 255, 0.55),
+    rgba(255, 255, 255, 0.14) 42%,
+    transparent 72%
+  );
+}
+
+/* Static backdrop veil that fades via pure GPU opacity (replaces expensive animated filter:blur!) */
+.lg-depth-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  pointer-events: none;
+  backdrop-filter: blur(7px);
+  -webkit-backdrop-filter: blur(7px);
+  will-change: opacity;
+}
+
+.theme-dark .lg-depth-veil {
+  background: rgba(12, 14, 20, 0.45);
+}
+
+.theme-light .lg-depth-veil {
+  background: rgba(240, 244, 252, 0.48);
+}
+
+/* Sub-sheet translucent glass surface */
+.lg-sheet-surface {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  will-change: transform, opacity;
+}
+
+.theme-dark .lg-sheet-surface {
+  background:
+    radial-gradient(115% 60% at 15% 0%, rgba(62, 82, 120, 0.28) 0%, transparent 60%),
+    rgba(20, 22, 30, 0.78);
+}
+
+.theme-light .lg-sheet-surface {
+  background:
+    radial-gradient(115% 60% at 15% 0%, rgba(215, 235, 255, 0.42) 0%, transparent 60%),
+    rgba(246, 249, 254, 0.80);
+}
+
+/* ============================================================================
+ * SPECULAR LIQUID CARDS & CAPSULES
+ * ============================================================================ */
+
+.lg-card {
+  position: relative;
+  border-radius: 18px;
+  overflow: hidden;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.theme-dark.style-liquid .lg-card {
+  background: linear-gradient(
+    148deg,
+    rgba(255, 255, 255, 0.125) 0%,
+    rgba(255, 255, 255, 0.055) 58%,
+    rgba(255, 255, 255, 0.085) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.17);
+  box-shadow:
+    0 6px 16px -6px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.30),
+    inset 0 -0.75px 0.5px rgba(255, 255, 255, 0.08);
+}
+
+.theme-dark.style-liquid .lg-card:hover {
+  border-color: rgba(255, 255, 255, 0.30);
+  box-shadow:
+    0 8px 20px -6px rgba(0, 0, 0, 0.40),
+    inset 0 1px 0.75px rgba(255, 255, 255, 0.42);
+}
+
+.theme-light.style-liquid .lg-card {
+  background: linear-gradient(
+    148deg,
+    rgba(255, 255, 255, 0.84) 0%,
+    rgba(255, 255, 255, 0.58) 58%,
+    rgba(255, 255, 255, 0.72) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.90);
+  box-shadow:
+    0 6px 16px -7px rgba(15, 23, 42, 0.12),
+    inset 0 1.25px 0.5px rgba(255, 255, 255, 0.98),
+    inset 0 -1px 0.5px rgba(15, 23, 42, 0.03);
+}
+
+.theme-light.style-liquid .lg-card:hover {
+  border-color: #ffffff;
+  box-shadow:
+    0 9px 20px -8px rgba(15, 23, 42, 0.16),
+    inset 0 1.5px 1px #ffffff;
+}
+
+.theme-dark.style-frost .lg-card {
+  background: rgba(44, 44, 48, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.theme-light.style-frost .lg-card {
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  box-shadow: 0 2px 8px -3px rgba(15, 23, 42, 0.06);
+}
+
+/* Liquid Capsule Button / Pill */
+.lg-capsule {
+  border-radius: 9999px;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.theme-dark .lg-capsule {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.08) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  box-shadow:
+    0 3px 8px -3px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.32);
+}
+
+.theme-dark .lg-capsule:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.23) 0%, rgba(255, 255, 255, 0.12) 100%);
+  border-color: rgba(255, 255, 255, 0.32);
+}
+
+.theme-light .lg-capsule {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.90) 0%, rgba(255, 255, 255, 0.66) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.94);
+  box-shadow:
+    0 3px 8px -3px rgba(15, 23, 42, 0.10),
+    inset 0 1px 0.5px #ffffff;
+}
+
+.theme-light .lg-capsule:hover {
+  background: #ffffff;
+}
+
+/* Segmented Control Track & Liquid Pill Thumb */
+.lg-segment-track {
+  border-radius: 9999px;
+  padding: 2.5px;
+}
+
+.theme-dark .lg-segment-track {
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.32);
+}
+
+.theme-light .lg-segment-track {
+  background: rgba(15, 23, 42, 0.075);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.lg-segment-thumb {
+  border-radius: 9999px;
+}
+
+.theme-dark .lg-segment-thumb {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.14) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  box-shadow:
+    0 3px 10px -2px rgba(0, 0, 0, 0.40),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.50);
+}
+
+.theme-light .lg-segment-thumb {
+  background: linear-gradient(180deg, #ffffff 0%, rgba(255, 255, 255, 0.85) 100%);
+  border: 1px solid #ffffff;
+  box-shadow:
+    0 3px 9px -2px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0.5px #ffffff;
+}
+
+/* Text semantic tokens */
+.text-primary-ios {
+  color: rgba(255, 255, 255, 0.96);
+}
+.theme-light .text-primary-ios {
+  color: rgba(18, 22, 31, 0.94);
+}
+
+.text-secondary-ios {
+  color: rgba(235, 235, 245, 0.64);
+}
+.theme-light .text-secondary-ios {
+  color: rgba(30, 38, 56, 0.60);
+}
+
+.text-tertiary-ios {
+  color: rgba(235, 235, 245, 0.42);
+}
+.theme-light .text-tertiary-ios {
+  color: rgba(30, 38, 56, 0.42);
+}
+
+/* Product image subtle depth shadow */
+.device-photo {
+  object-fit: contain;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.22));
+}
+
+/* iOS Subtle Thin Scrollbar */
+.ios-scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+.ios-scroll::-webkit-scrollbar {
+  width: 3.5px;
+}
+.ios-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.ios-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 9999px;
+}
+.theme-light .ios-scroll::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.15);
+}
+
+@keyframes ios-spinner-fade {
+  0% { opacity: 1; }
+  100% { opacity: 0.16; }
+}
+
+.ios-spinner-blade {
+  animation: ios-spinner-fade 0.85s linear infinite;
+}
+
+@keyframes ios-soft-pulse {
+  0%, 100% {
+    opacity: 0.82;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+}
+
+.ios-pulse-soft {
+  animation: ios-soft-pulse 1.85s ease-in-out infinite;
+}

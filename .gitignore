@@ -1,0 +1,23 @@
+# .NET build outputs
+backend/bin/
+backend/obj/
+backend/wwwroot/
+
+# Frontend dependencies & build cache
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/*.tsbuildinfo
+
+# Local release bundle output (published via GitHub Releases)
+dist/
+*.zip
+
+# IDE & OS files
+.vs/
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+*.user
+*.suo
