@@ -120,7 +120,7 @@ export function App() {
   const [hidLoading, setHidLoading] = useState<boolean>(false);
 
   const bannerTimerRef = useRef<number | null>(null);
-  const hideTimerRef = useRef<number | null>(null);
+  const deckRef = useRef<HTMLDivElement | null>(null);
   const shellSpecular = usePointerSpecular<HTMLDivElement>();
 
   const isDark =
@@ -153,22 +153,20 @@ export function App() {
           break;
 
         case 'popupShow':
-          if (hideTimerRef.current) {
-            window.clearTimeout(hideTimerRef.current);
-            hideTimerRef.current = null;
-          }
           setSystemDarkMode(Boolean(msg.payload.systemDarkMode));
           setIsVisible(true);
+          // Restart pure-GPU subtle rise animation WITHOUT unmounting any React cards!
+          if (deckRef.current) {
+            deckRef.current.classList.remove('lg-content-enter');
+            void deckRef.current.offsetWidth;
+            deckRef.current.classList.add('lg-content-enter');
+          }
           break;
 
         case 'popupHide':
+          // Window is already 0ms DWM-cloaked on host; silently reset to home & pause animations
           setIsVisible(false);
-          if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
-          // Match snappy 85ms native hide without fading DOM to blank
-          hideTimerRef.current = window.setTimeout(() => {
-            setRoute('home');
-            postToHost('hideWindowDone');
-          }, 85);
+          setRoute('home');
           break;
 
         case 'batteryNotification':
@@ -194,7 +192,6 @@ export function App() {
     return () => {
       unsub();
       if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
-      if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
     };
   }, [inHost]);
 
@@ -388,27 +385,11 @@ export function App() {
           : 'bg-transparent'
       }`}
     >
-      {/* PERSISTENT MOUNTED SHELL: Never unmounts on hide -> ZERO blank-frame flash on open or close! */}
-      <motion.div
+      {/* ROCK-SOLID 100%-FILLED GLASS SHELL: Zero outer scale/gap tear, zero unmount blank flash! */}
+      <div
         ref={shellSpecular.ref}
         onPointerMove={shellSpecular.onPointerMove}
         onPointerLeave={shellSpecular.onPointerLeave}
-        initial={false}
-        animate={
-          isVisible
-            ? {
-                scale: 1,
-                y: 0,
-                opacity: 1,
-                transition: { type: 'spring', stiffness: 520, damping: 34, mass: 0.72 },
-              }
-            : {
-                scale: 0.95,
-                y: 8,
-                opacity: 0.98,
-                transition: { duration: 0.08, ease: [0.32, 0.72, 0, 1] },
-              }
-        }
         className={`${shellClass} ${!inHost ? '!w-[324px] !h-[458px]' : ''} flex flex-col`}
       >
         <div className="lg-pointer-sheen" />
@@ -534,8 +515,8 @@ export function App() {
                 />
               </div>
 
-              {/* Device List / Grid */}
-              <div className="ios-scroll flex-1 pr-0.5">
+              {/* Device List / Grid (persistent DOM; subtle GPU rise triggered imperatively on open) */}
+              <div ref={deckRef} className="ios-scroll flex-1 pr-0.5">
                 {devices.length === 0 ? (
                   <div className="lg-card p-5 mt-3 flex flex-col items-center text-center gap-2">
                     <div
@@ -696,7 +677,7 @@ export function App() {
             </AnimatePresence>
           </div>
         </LayoutGroup>
-      </motion.div>
+      </div>
     </div>
   );
 }

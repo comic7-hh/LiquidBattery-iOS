@@ -153,11 +153,8 @@ public sealed class BridgeHost : IDisposable
                     break;
 
                 case "hideWindowDone":
-                    _onHideCompleted();
-                    break;
-
                 case "requestHide":
-                    PushPopupHide();
+                    _onHideCompleted();
                     break;
 
                 case "quitApp":

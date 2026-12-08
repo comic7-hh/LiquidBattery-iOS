@@ -367,3 +367,18 @@ body,
 .ios-pulse-soft {
   animation: ios-soft-pulse 1.85s ease-in-out infinite;
 }
+
+/* Subtle GPU content rise inside a rock-solid 100%-filled glass frame (Battery Hub pattern — zero outer gap!) */
+@keyframes lg-content-rise {
+  0% {
+    transform: translate3d(0, 9px, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.lg-content-enter {
+  animation: lg-content-rise 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+}

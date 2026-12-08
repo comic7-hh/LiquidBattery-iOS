@@ -10,7 +10,8 @@ namespace LiquidBattery;
 
 /// <summary>
 /// Pure GPU hardware-accelerated frameless Windows 11 DWM Acrylic + Rounded-Corner popup.
-/// Uses native HWND WebView2 (zero WS_EX_LAYERED CPU readback) for locked 120/144Hz responsiveness.
+/// Uses DWMWA_CLOAK atomic compositor hiding instead of Win32 SW_HIDE so WebView2's Chromium GPU
+/// SwapChain stays permanently attached to DWM — guaranteeing ZERO blank frames on open and 0ms close.
 /// </summary>
 public sealed class PopupWindow : Window
 {
@@ -37,13 +38,11 @@ public sealed class PopupWindow : Window
     private IntPtr _hwnd;
     private bool _webReady;
     private bool _isOpen;
-    private bool _isHiding;
     private bool _isSuspended;
     private bool _disposed;
     private DateTime _lastDeactivatedUtc = DateTime.MinValue;
-    private System.Threading.Timer? _hideFallbackTimer;
 
-    public bool IsOpen => _isOpen && !_isHiding;
+    public bool IsOpen => _isOpen;
     public DateTime LastDeactivatedUtc => _lastDeactivatedUtc;
 
     public PopupWindow(
@@ -60,7 +59,6 @@ public sealed class PopupWindow : Window
         _onHiddenComplete = onHiddenComplete;
 
         Title = "LiquidBattery";
-        // Compact Apple iOS Batteries widget proportions with room for history chart & All Devices sheet
         Width = 324;
         Height = 458;
 
@@ -77,7 +75,7 @@ public sealed class PopupWindow : Window
             _settings,
             PostMessageToWeb,
             () => _webAppReadyTcs.TrySetResult(true),
-            CompleteHideOnUiThread,
+            () => HideInstant(yieldFocus: true),
             () =>
             {
                 SyncDwmTheme();
@@ -92,28 +90,39 @@ public sealed class PopupWindow : Window
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
         _hwnd = new WindowInteropHelper(this).Handle;
+        // Cloak BEFORE DWM composes the very first frame (EarTrumpet pattern)
+        Win11DwmHelper.SetWindowCloaked(_hwnd, true);
         Win11DwmHelper.ApplyHwndAcrylicAndRoundCorners(_hwnd, _settings.EffectiveDarkMode());
     }
 
     public void SyncDwmTheme()
     {
-        Dispatcher.BeginInvoke(() =>
+        void Apply()
         {
             if (_hwnd != IntPtr.Zero)
             {
                 Win11DwmHelper.UpdateDarkMode(_hwnd, _settings.EffectiveDarkMode());
             }
-        });
+        }
+        if (Dispatcher.CheckAccess()) Apply();
+        else Dispatcher.BeginInvoke(Apply);
     }
 
     public async Task InitializeAndWaitReadyAsync()
     {
-        // Pre-initialize off-screen without stealing focus so first click opens in <10ms
-        Left = -20000;
-        Top = -20000;
+        // Pre-warm permanently visible at off-screen coordinates under DWMWA_CLOAK=1.
+        // We NEVER call Hide() (SW_HIDE), so WebView2's GPU SwapChain stays hot forever!
+        Left = -32000;
+        Top = 0;
         ShowActivated = false;
-        Opacity = 0;
+        Topmost = false;
         Show();
+
+        if (_hwnd != IntPtr.Zero)
+        {
+            Win11DwmHelper.SetWindowCloaked(_hwnd, true);
+            Win11DwmHelper.SendToBottomNoActivate(_hwnd);
+        }
 
         string userDataFolder = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -160,10 +169,10 @@ public sealed class PopupWindow : Window
 
         _webReady = true;
 
-        await Task.WhenAny(_webAppReadyTcs.Task, Task.Delay(1000));
+        await Task.WhenAny(_webAppReadyTcs.Task, Task.Delay(1200));
+        // Allow one brief raster commit so initial React content is already in GPU texture
+        await Task.Delay(50);
 
-        Hide();
-        Opacity = 1;
         ShowActivated = true;
     }
 
@@ -171,10 +180,9 @@ public sealed class PopupWindow : Window
     {
         if (_disposed) return;
 
-        Dispatcher.Invoke(() =>
+        void Execute()
         {
-            _hideFallbackTimer?.Dispose();
-            _isHiding = false;
+            if (_disposed || _isOpen) return;
             _isOpen = true;
 
             if (_isSuspended && _webReady && _webView.CoreWebView2 != null)
@@ -188,36 +196,61 @@ public sealed class PopupWindow : Window
                 Win11DwmHelper.UpdateDarkMode(_hwnd, _settings.EffectiveDarkMode());
             }
 
+            // Position & push live snapshot WHILE STILL CLOAKED (completely invisible to user)
             var (dipLeft, dipTop) = Win11DwmHelper.AnchorAboveTaskbarRight(this, Width, Height, marginRight: 12, marginBottom: 10);
             Left = dipLeft;
             Top = dipTop;
 
-            // Push cached state immediately so UI renders on frame 0 without waiting for USB polling
             _bridge.PushSnapshot(_monitor.GetCurrentSnapshot());
             _bridge.PushPopupShow(null);
 
-            Show();
+            Topmost = true;
+            if (!IsVisible) Show();
+            Win11DwmHelper.BringToTopmost(_hwnd);
+
+            // Atomic DWM reveal: SwapChain is already populated -> ZERO blank frame!
+            Win11DwmHelper.SetWindowCloaked(_hwnd, false);
+            Win11DwmHelper.FocusWindow(_hwnd);
             Activate();
             _webView.Focus();
 
             _onOpened();
             _ = _monitor.RefreshAsync();
-        });
+        }
+
+        if (Dispatcher.CheckAccess()) Execute();
+        else Dispatcher.Invoke(Execute);
     }
 
-    public void RequestAnimatedHide()
+    public void HideInstant(bool yieldFocus = false)
     {
         if (_disposed) return;
 
-        Dispatcher.Invoke(() =>
+        void Execute()
         {
-            if (!_isOpen || _isHiding) return;
-            _isHiding = true;
-            _bridge.PushPopupHide();
+            if (_disposed || !_isOpen) return;
+            _isOpen = false;
 
-            _hideFallbackTimer?.Dispose();
-            _hideFallbackTimer = new System.Threading.Timer(_ => CompleteHideOnUiThread(), null, 110, Timeout.Infinite);
-        });
+            // 0ms atomic DWM cloak (EarTrumpet pattern) — window vanishes on the very next vsync
+            Win11DwmHelper.SetWindowCloaked(_hwnd, true);
+            Topmost = false;
+            Win11DwmHelper.SendToBottomNoActivate(_hwnd);
+
+            // Park off-screen so the cloaked HWND can never intercept mouse hit-testing
+            Left = -32000;
+            Top = 0;
+
+            if (yieldFocus)
+            {
+                Win11DwmHelper.YieldFocusToShell();
+            }
+
+            _bridge.PushPopupHide();
+            _onHiddenComplete();
+        }
+
+        if (Dispatcher.CheckAccess()) Execute();
+        else Dispatcher.Invoke(Execute);
     }
 
     public async Task TrySuspendAsync()
@@ -230,32 +263,15 @@ public sealed class PopupWindow : Window
             bool ok = await _webView.CoreWebView2.TrySuspendAsync();
             if (ok) _isSuspended = true;
         }
-        catch
-        {
-        }
-    }
-
-    private void CompleteHideOnUiThread()
-    {
-        if (_disposed) return;
-
-        Dispatcher.BeginInvoke(() =>
-        {
-            _hideFallbackTimer?.Dispose();
-            if (!_isHiding && !_isOpen) return;
-            _isHiding = false;
-            _isOpen = false;
-            Hide();
-            _onHiddenComplete();
-        });
+        catch { }
     }
 
     private void OnDeactivated(object? sender, EventArgs e)
     {
-        if (_isOpen && !_isHiding)
+        if (_isOpen)
         {
             _lastDeactivatedUtc = DateTime.UtcNow;
-            RequestAnimatedHide();
+            HideInstant(yieldFocus: false);
         }
     }
 
@@ -263,17 +279,11 @@ public sealed class PopupWindow : Window
     {
         if (_disposed) return;
 
-        // CRITICAL: Dispatch synchronously when already on UI thread so ShowAnimated() delivers
-        // stateUpdate + popupShow BEFORE Show() paints frame 0 — eliminating the blank-window flash!
         if (Dispatcher.CheckAccess())
         {
             if (!_disposed && _webReady && _webView.CoreWebView2 != null)
             {
-                try
-                {
-                    _webView.CoreWebView2.PostWebMessageAsString(json);
-                }
-                catch { }
+                try { _webView.CoreWebView2.PostWebMessageAsString(json); } catch { }
             }
             return;
         }
@@ -282,11 +292,7 @@ public sealed class PopupWindow : Window
         {
             if (!_disposed && _webReady && _webView.CoreWebView2 != null)
             {
-                try
-                {
-                    _webView.CoreWebView2.PostWebMessageAsString(json);
-                }
-                catch { }
+                try { _webView.CoreWebView2.PostWebMessageAsString(json); } catch { }
             }
         });
     }
@@ -295,7 +301,6 @@ public sealed class PopupWindow : Window
     {
         if (_disposed) return;
         _disposed = true;
-        _hideFallbackTimer?.Dispose();
         _bridge.Dispose();
         Deactivated -= OnDeactivated;
         SourceInitialized -= OnSourceInitialized;

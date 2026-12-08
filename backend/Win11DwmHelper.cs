@@ -13,10 +13,18 @@ internal static class Win11DwmHelper
     private const int WS_EX_TOOLWINDOW = 0x00000080;
     private const int WS_EX_NOACTIVATE = 0x08000000;
 
+    private const int DWMWA_CLOAK = 13;
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     private const int DWMWA_BORDER_COLOR = 34;
     private const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
+
+    private static readonly IntPtr HWND_TOPMOST = new(-1);
+    private static readonly IntPtr HWND_BOTTOM = new(1);
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOACTIVATE = 0x0010;
+    private const uint SWP_NOOWNERZORDER = 0x0200;
 
     private const int DWMWCP_ROUND = 2;
     private const int DWMSBT_TRANSIENTWINDOW = 3; // Native Acrylic backdrop for flyouts/menus
@@ -35,6 +43,16 @@ internal static class Win11DwmHelper
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(
+        IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetShellWindow();
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -103,6 +121,44 @@ internal static class Win11DwmHelper
         if (hwnd == IntPtr.Zero) return;
         int dark = isDark ? 1 : 0;
         DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+    }
+
+    /// <summary>
+    /// Atomically hides or reveals the window at the DWM compositor level without triggering
+    /// Win32 SW_HIDE/SW_SHOW (which tears down WebView2's GPU SwapChain and causes blank frames).
+    /// </summary>
+    public static void SetWindowCloaked(IntPtr hwnd, bool cloak)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        int val = cloak ? 1 : 0;
+        DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, ref val, sizeof(int));
+    }
+
+    public static void SendToBottomNoActivate(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+
+    public static void BringToTopmost(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+
+    public static void FocusWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        SetForegroundWindow(hwnd);
+    }
+
+    public static void YieldFocusToShell()
+    {
+        var shell = GetShellWindow();
+        if (shell != IntPtr.Zero)
+        {
+            SetForegroundWindow(shell);
+        }
     }
 
     public static (double DipLeft, double DipTop) AnchorAboveTaskbarRight(Visual visual, double widthDip, double heightDip, double marginRight = 12, double marginBottom = 10)

@@ -9,7 +9,7 @@
 
 <p>
   <a href="https://github.com/comic7-hh/LiquidBattery-iOS/releases/latest">
-    <img src="https://img.shields.io/badge/Release-v2.0.0%20(7.5%20MB)-30D158?style=for-the-badge&logo=github" alt="Latest Release" />
+    <img src="https://img.shields.io/badge/Release-v2.0.1%20(7.4%20MB)-30D158?style=for-the-badge&logo=github" alt="Latest Release" />
   </a>
   <img src="https://img.shields.io/badge/Platform-Windows%2011-0A84FF?style=for-the-badge&logo=windows11&logoColor=white" alt="Windows 11" />
   <img src="https://img.shields.io/badge/.NET-10.0%20Win32%20HID-512BD4?style=for-the-badge&logo=dotnet&logoColor=white" alt=".NET 10" />
@@ -97,7 +97,7 @@
 
 ## 📦 快速下载与安装
 
-1. 前往 [**Releases 页面**](https://github.com/comic7-hh/LiquidBattery-iOS/releases/latest) 下载最新的 `LiquidBattery-iOS-v2.0.0-win-x64.zip`。
+1. 前往 [**Releases 页面**](https://github.com/comic7-hh/LiquidBattery-iOS/releases/latest) 下载最新的 `LiquidBattery-iOS-v2.0.1-win-x64.zip`。
 2. 解压到任意固定目录，双击运行 **`LiquidBattery.exe`**（系统要求：Windows 11 + [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)，Windows 11 默认自带 Edge WebView2）。
 3. 首次启动会自动弹出液态玻璃面板并在右下角生成动态环形电量托盘图标（建议将托盘图标从 `^` 折叠区拖到任务栏常显）：
    - **鼠标悬停托盘图标**：无焦点速览全部在线外设实时电量与预计剩余续航；

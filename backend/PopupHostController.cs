@@ -55,19 +55,41 @@ public sealed class PopupHostController : IDisposable
 
     public void ToggleFromTray()
     {
+        if (_disposed) return;
+
+        // Fast synchronous path when already on UI thread & window is pre-warmed (0 queue latency!)
+        if (_uiDispatcher.CheckAccess() && _window != null)
+        {
+            var lastDeact = _window.LastDeactivatedUtc;
+            if ((DateTime.UtcNow - lastDeact).TotalMilliseconds < 180)
+            {
+                return;
+            }
+
+            if (_window.IsOpen)
+            {
+                _window.HideInstant(yieldFocus: true);
+                return;
+            }
+
+            CancelIdleTimer();
+            _window.ShowAnimated();
+            return;
+        }
+
         _ = _uiDispatcher.InvokeAsync(async () =>
         {
             if (_disposed) return;
 
             var lastDeact = _window?.LastDeactivatedUtc ?? _lastDeactivatedUtc;
-            if ((DateTime.UtcNow - lastDeact).TotalMilliseconds < 220)
+            if ((DateTime.UtcNow - lastDeact).TotalMilliseconds < 180)
             {
                 return;
             }
 
             if (_window != null && _window.IsOpen)
             {
-                _window.RequestAnimatedHide();
+                _window.HideInstant(yieldFocus: true);
                 return;
             }
 

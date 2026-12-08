@@ -92,15 +92,20 @@ public sealed class TrayIconManager : IDisposable
         };
 
         _notifyIcon.MouseMove += OnTrayMouseMove;
-        _notifyIcon.MouseUp += (_, args) =>
+        // Left-click fires on MouseDown for instant response (saves ~70-100ms vs MouseUp)
+        _notifyIcon.MouseDown += (_, args) =>
         {
-            HideHoverPeekNow();
             if (args.Button == Forms.MouseButtons.Left)
             {
+                HideHoverPeekNow();
                 _popupController.ToggleFromTray();
             }
-            else if (args.Button == Forms.MouseButtons.Right)
+        };
+        _notifyIcon.MouseUp += (_, args) =>
+        {
+            if (args.Button == Forms.MouseButtons.Right)
             {
+                HideHoverPeekNow();
                 ShowRoundedContextMenu();
             }
         };
@@ -182,12 +187,14 @@ public sealed class TrayIconManager : IDisposable
 
     private void HideHoverPeekNow()
     {
-        _uiDispatcher.BeginInvoke(() =>
+        void ClosePeek()
         {
             _hoverDelayTimer.Stop();
             _hoverLeaveTimer.Stop();
             _hoverPeek.HidePeek();
-        });
+        }
+        if (_uiDispatcher.CheckAccess()) ClosePeek();
+        else _uiDispatcher.BeginInvoke(ClosePeek);
     }
 
     private void OnNotificationTriggered(BatteryNotificationEvent ev)
