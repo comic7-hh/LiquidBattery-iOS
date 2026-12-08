@@ -32,6 +32,7 @@ export const IosSpinner: React.FC<{ size?: number; className?: string }> = ({ si
 
 /**
  * 1:1 Apple iOS UISwitch with signature horizontal pill stretch on press-and-hold!
+ * Follows user-selected global accent color seamlessly.
  */
 export const IosSwitch: React.FC<{
   checked: boolean;
@@ -61,8 +62,8 @@ export const IosSwitch: React.FC<{
         width: trackWidth,
         height: 25,
         padding,
-        backgroundColor: checked ? '#30D158' : 'rgba(120, 120, 128, 0.32)',
-        boxShadow: checked ? '0 0 10px rgba(48, 209, 88, 0.28)' : undefined,
+        backgroundColor: checked ? 'var(--ios-accent)' : 'rgba(120, 120, 128, 0.32)',
+        boxShadow: checked ? '0 0 10px var(--ios-accent-glow)' : undefined,
       }}
     >
       <motion.span
@@ -149,9 +150,9 @@ export const LiquidCapsuleButton: React.FC<{
     style={
       active
         ? {
-            background: 'rgba(10, 132, 255, 0.22)',
-            borderColor: 'rgba(10, 132, 255, 0.48)',
-            color: '#0A84FF',
+            background: 'var(--ios-accent-soft)',
+            borderColor: 'var(--ios-accent-border)',
+            color: 'var(--ios-accent)',
           }
         : undefined
     }

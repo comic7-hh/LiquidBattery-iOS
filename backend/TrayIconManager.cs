@@ -9,8 +9,8 @@ using Forms = System.Windows.Forms;
 namespace LiquidBattery;
 
 /// <summary>
-/// Manages the Windows system tray icon, rounded DWM Acrylic context menu, and hidden
-/// Win32 message window for WM_DEVICECHANGE + TaskbarCreated.
+/// Manages the Windows system tray icon, rounded DWM Acrylic context menu, hover-peek card,
+/// Dynamic Island notification banner + soft harmonic audio chimes, and live USB/HID/Bluetooth discovery.
 /// </summary>
 public sealed class TrayIconManager : IDisposable
 {
@@ -29,9 +29,18 @@ public sealed class TrayIconManager : IDisposable
     private readonly AppSettings _settings;
     private readonly Action _onQuit;
     private readonly UsbHotplugListenerWindow _hotplugWindow;
+    private readonly HoverPeekWindow _hoverPeek;
+    private readonly FloatingBannerWindow _floatingBanner;
+
+    private readonly DispatcherTimer _hoverDelayTimer;
+    private readonly DispatcherTimer _hoverLeaveTimer;
+    private Point _lastHoverAnchorPx;
+    private DateTime _lastHoverMoveUtc = DateTime.MinValue;
+
     private TrayContextMenuWindow? _activeMenu;
     private System.Threading.Timer? _usbDebounceTimer;
     private Icon? _currentIcon;
+    private bool _disposed;
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool DestroyIcon(IntPtr hIcon);
@@ -58,17 +67,34 @@ public sealed class TrayIconManager : IDisposable
         _settings = settings;
         _onQuit = onQuit;
 
-        _currentIcon = RenderRingIcon(null, false);
+        _hoverPeek = new HoverPeekWindow(() => _ = _popupController.ShowAsync());
+        _floatingBanner = new FloatingBannerWindow(() => _ = _popupController.ShowAsync());
+
+        _hoverDelayTimer = new DispatcherTimer(DispatcherPriority.Normal, _uiDispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(260)
+        };
+        _hoverDelayTimer.Tick += OnHoverDelayTick;
+
+        _hoverLeaveTimer = new DispatcherTimer(DispatcherPriority.Normal, _uiDispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(130)
+        };
+        _hoverLeaveTimer.Tick += OnHoverLeaveTick;
+
+        _currentIcon = RenderRingIcon(null, false, _settings.AccentColor);
 
         _notifyIcon = new Forms.NotifyIcon
         {
             Icon = _currentIcon,
-            Text = "LiquidBattery · 正在探测外设...",
+            Text = "LiquidBattery",
             Visible = true
         };
 
+        _notifyIcon.MouseMove += OnTrayMouseMove;
         _notifyIcon.MouseUp += (_, args) =>
         {
+            HideHoverPeekNow();
             if (args.Button == Forms.MouseButtons.Left)
             {
                 _popupController.ToggleFromTray();
@@ -82,27 +108,109 @@ public sealed class TrayIconManager : IDisposable
         _hotplugWindow = new UsbHotplugListenerWindow(
             OnUsbDeviceChanged,
             RestoreTrayIcon,
-            () => _popupController.ToggleFromTray());
+            () =>
+            {
+                HideHoverPeekNow();
+                _popupController.ToggleFromTray();
+            });
         SyncGlobalHotkey();
+
         _monitor.SnapshotUpdated += OnSnapshotUpdated;
-        _monitor.LowBatteryTriggered += OnLowBatteryTriggered;
+        _monitor.NotificationTriggered += OnNotificationTriggered;
     }
 
-    private void OnLowBatteryTriggered(DeviceBatteryInfo device)
+    private void OnTrayMouseMove(object? sender, Forms.MouseEventArgs e)
+    {
+        if (_disposed || !_settings.HoverPeekEnabled || _popupController.IsPopupOpen)
+            return;
+
+        if (_activeMenu != null && _activeMenu.IsVisible)
+            return;
+
+        _lastHoverAnchorPx = Forms.Cursor.Position;
+        _lastHoverMoveUtc = DateTime.UtcNow;
+
+        if (!_hoverPeek.IsShowing && !_hoverDelayTimer.IsEnabled)
+        {
+            _hoverDelayTimer.Start();
+        }
+    }
+
+    private void OnHoverDelayTick(object? sender, EventArgs e)
+    {
+        _hoverDelayTimer.Stop();
+        if (_disposed || !_settings.HoverPeekEnabled || _popupController.IsPopupOpen)
+            return;
+
+        if (_activeMenu != null && _activeMenu.IsVisible)
+            return;
+
+        var cur = Forms.Cursor.Position;
+        int dx = Math.Abs(cur.X - _lastHoverAnchorPx.X);
+        int dy = Math.Abs(cur.Y - _lastHoverAnchorPx.Y);
+        if (dx <= 26 && dy <= 26)
+        {
+            _hoverPeek.ShowAtCursor(_monitor.GetCurrentSnapshot(), cur);
+            _hoverLeaveTimer.Start();
+        }
+    }
+
+    private void OnHoverLeaveTick(object? sender, EventArgs e)
+    {
+        if (_disposed || !_hoverPeek.IsShowing || _popupController.IsPopupOpen)
+        {
+            HideHoverPeekNow();
+            return;
+        }
+
+        var cur = Forms.Cursor.Position;
+        bool nearIcon = Math.Abs(cur.X - _lastHoverAnchorPx.X) <= 28 &&
+                        Math.Abs(cur.Y - _lastHoverAnchorPx.Y) <= 28;
+        bool insidePeek = _hoverPeek.IsPointInsideWindow(cur);
+
+        if (nearIcon || insidePeek)
+        {
+            _lastHoverMoveUtc = DateTime.UtcNow;
+            return;
+        }
+
+        if ((DateTime.UtcNow - _lastHoverMoveUtc).TotalMilliseconds >= 210)
+        {
+            HideHoverPeekNow();
+        }
+    }
+
+    private void HideHoverPeekNow()
     {
         _uiDispatcher.BeginInvoke(() =>
         {
-            try
-            {
-                string label = string.IsNullOrWhiteSpace(device.CustomName) ? device.Name : device.CustomName!;
-                _notifyIcon.ShowBalloonTip(
-                    4500,
-                    "外设低电量预警",
-                    $"{label} 当前剩余电量 {device.BatteryPercent}%，请及时充电。",
-                    Forms.ToolTipIcon.Warning);
-            }
-            catch { }
+            _hoverDelayTimer.Stop();
+            _hoverLeaveTimer.Stop();
+            _hoverPeek.HidePeek();
         });
+    }
+
+    private void OnNotificationTriggered(BatteryNotificationEvent ev)
+    {
+        if (_disposed) return;
+
+        if (_settings.SoundEnabled)
+        {
+            switch (ev.EventKind)
+            {
+                case "charge_start":
+                    SoftSoundPlayer.PlayChargeStart();
+                    break;
+                case "charge_full":
+                    SoftSoundPlayer.PlayChargeFull();
+                    break;
+                default:
+                    SoftSoundPlayer.PlayLowBattery();
+                    break;
+            }
+        }
+
+        _floatingBanner.ShowBanner(ev, _settings);
     }
 
     private void SyncGlobalHotkey()
@@ -119,6 +227,7 @@ public sealed class TrayIconManager : IDisposable
     {
         _uiDispatcher.BeginInvoke(() =>
         {
+            HideHoverPeekNow();
             try { _activeMenu?.Close(); } catch { }
 
             _activeMenu = new TrayContextMenuWindow(
@@ -158,7 +267,11 @@ public sealed class TrayIconManager : IDisposable
 
     public void SyncMenuState()
     {
-        _uiDispatcher.BeginInvoke(SyncGlobalHotkey);
+        _uiDispatcher.BeginInvoke(() =>
+        {
+            SyncGlobalHotkey();
+            OnSnapshotUpdated(_monitor.GetCurrentSnapshot());
+        });
         _popupController.NotifySettingsUpdated();
     }
 
@@ -174,25 +287,30 @@ public sealed class TrayIconManager : IDisposable
         {
             try
             {
-                var validBatteries = snapshot.Devices
-                    .Where(d => d.BatteryPercent.HasValue)
+                // Respect per-device "Exclude from tray icon" setting when summarizing tray badge
+                var trayEligible = snapshot.Devices
+                    .Where(d => !d.ExcludeFromTray && d.BatteryPercent.HasValue)
                     .ToList();
 
-                int? lowestPct = validBatteries.Count > 0
-                    ? validBatteries.Min(d => d.BatteryPercent!.Value)
+                int? lowestPct = trayEligible.Count > 0
+                    ? trayEligible.Min(d => d.BatteryPercent!.Value)
                     : null;
-                bool anyCharging = validBatteries.Any(d => d.IsCharging);
+                bool anyCharging = trayEligible.Any(d => d.IsCharging);
 
-                var nextIcon = RenderRingIcon(lowestPct, anyCharging);
+                var nextIcon = RenderRingIcon(lowestPct, anyCharging, snapshot.Settings.AccentColor);
                 var oldIcon = _currentIcon;
                 _currentIcon = nextIcon;
                 _notifyIcon.Icon = nextIcon;
                 oldIcon?.Dispose();
 
-                string tooltip;
-                if (snapshot.Devices.Count == 0)
+                // When custom DWM HoverPeek is enabled, keep native WinForms tooltip empty so it doesn't clash visually
+                if (snapshot.Settings.HoverPeekEnabled)
                 {
-                    tooltip = "LiquidBattery · 未检测到无线外设";
+                    _notifyIcon.Text = "";
+                }
+                else if (snapshot.Devices.Count == 0)
+                {
+                    _notifyIcon.Text = "LiquidBattery · 未检测到无线外设";
                 }
                 else
                 {
@@ -202,10 +320,9 @@ public sealed class TrayIconManager : IDisposable
                         string val = d.BatteryPercent.HasValue ? $"{d.BatteryPercent}%" : (d.IsSleeping ? "休眠" : "在线");
                         return $"{label} {val}";
                     });
-                    tooltip = string.Join(" · ", parts);
+                    string tooltip = string.Join(" · ", parts);
+                    _notifyIcon.Text = tooltip.Length > 63 ? tooltip[..62] + "…" : tooltip;
                 }
-
-                _notifyIcon.Text = tooltip.Length > 63 ? tooltip[..62] + "…" : tooltip;
             }
             catch
             {
@@ -213,7 +330,7 @@ public sealed class TrayIconManager : IDisposable
         });
     }
 
-    private static Icon RenderRingIcon(int? percent, bool charging)
+    private static Icon RenderRingIcon(int? percent, bool charging, string? accentHex)
     {
         const int size = 32;
         using var bmp = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
@@ -225,9 +342,12 @@ public sealed class TrayIconManager : IDisposable
         bool darkTaskbar = SettingsStore.IsWindowsDarkMode();
         Color trackColor = darkTaskbar ? Color.FromArgb(85, 255, 255, 255) : Color.FromArgb(70, 0, 0, 0);
 
+        var accentMedia = Win11DwmHelper.ParseHexColor(accentHex, System.Windows.Media.Color.FromRgb(10, 132, 255));
+        Color accentColor = Color.FromArgb(255, accentMedia.R, accentMedia.G, accentMedia.B);
+
         Color ringColor;
         if (!percent.HasValue)
-            ringColor = Color.FromArgb(255, 10, 132, 255);
+            ringColor = accentColor;
         else if (charging)
             ringColor = Color.FromArgb(255, 48, 209, 88);
         else if (percent.Value <= 20)
@@ -284,14 +404,20 @@ public sealed class TrayIconManager : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _monitor.SnapshotUpdated -= OnSnapshotUpdated;
-        _monitor.LowBatteryTriggered -= OnLowBatteryTriggered;
+        _monitor.NotificationTriggered -= OnNotificationTriggered;
+        _hoverDelayTimer.Stop();
+        _hoverLeaveTimer.Stop();
         if (_hotplugWindow.Handle != IntPtr.Zero)
         {
             UnregisterHotKey(_hotplugWindow.Handle, HOTKEY_ID);
         }
         _usbDebounceTimer?.Dispose();
         try { _activeMenu?.Close(); } catch { }
+        try { _hoverPeek.Close(); } catch { }
+        _floatingBanner.Cleanup();
         _hotplugWindow.Dispose();
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
@@ -304,6 +430,7 @@ public sealed class TrayIconManager : IDisposable
         private readonly Action _onTaskbarCreated;
         private readonly Action _onHotkeyPressed;
         private readonly uint _taskbarCreatedMsg;
+        private readonly List<IntPtr> _notifyHandles = new();
 
         public UsbHotplugListenerWindow(Action onDeviceChanged, Action onTaskbarCreated, Action onHotkeyPressed)
         {
@@ -317,6 +444,24 @@ public sealed class TrayIconManager : IDisposable
                 Style = 0,
                 ExStyle = 0,
             });
+
+            // Explicitly subscribe to USB, HID, Classic Bluetooth, and BLE device interface arrivals/removals
+            // so 2.4G dongles and Bluetooth peripherals are auto-discovered instantly!
+            if (Handle != IntPtr.Zero)
+            {
+                Guid[] guids =
+                {
+                    Win32Hid.GUID_DEVINTERFACE_USB_DEVICE,
+                    Win32Hid.GUID_DEVINTERFACE_HID,
+                    Win32Hid.GUID_BTHPORT_DEVICE_INTERFACE,
+                    Win32Hid.GUID_BLUETOOTHLE_DEVICE_INTERFACE
+                };
+                foreach (var g in guids)
+                {
+                    var h = Win32Hid.RegisterInterfaceNotification(Handle, g);
+                    if (h != IntPtr.Zero) _notifyHandles.Add(h);
+                }
+            }
         }
 
         protected override void WndProc(ref Forms.Message m)
@@ -338,6 +483,12 @@ public sealed class TrayIconManager : IDisposable
 
         public void Dispose()
         {
+            foreach (var h in _notifyHandles)
+            {
+                try { Win32Hid.UnregisterDeviceNotification(h); } catch { }
+            }
+            _notifyHandles.Clear();
+
             if (Handle != IntPtr.Zero)
             {
                 DestroyHandle();

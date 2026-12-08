@@ -38,7 +38,7 @@ public sealed class BridgeHost : IDisposable
         _onQuitRequested = onQuitRequested;
 
         _monitor.SnapshotUpdated += PushSnapshot;
-        _monitor.LowBatteryTriggered += PushLowBatteryAlert;
+        _monitor.NotificationTriggered += PushBatteryNotification;
     }
 
     public void PushSnapshot(DeviceSnapshotPayload snapshot)
@@ -64,10 +64,10 @@ public sealed class BridgeHost : IDisposable
         Send("popupHide", new { timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() });
     }
 
-    public void PushLowBatteryAlert(DeviceBatteryInfo device)
+    public void PushBatteryNotification(BatteryNotificationEvent ev)
     {
         if (_disposed) return;
-        Send("lowBatteryAlert", device);
+        Send("batteryNotification", ev);
     }
 
     public async Task HandleWebMessageAsync(string rawJson)
@@ -98,30 +98,52 @@ public sealed class BridgeHost : IDisposable
                     break;
 
                 case "renameDevice":
+                    HandleDeviceCustomize(payload);
+                    break;
+
+                case "hideDevice":
                     if (payload.ValueKind == JsonValueKind.Object &&
-                        payload.TryGetProperty("id", out var idEl) &&
-                        idEl.GetString() is string devId)
+                        payload.TryGetProperty("id", out var hideId) &&
+                        hideId.GetString() is string hId)
                     {
-                        string? name = payload.TryGetProperty("name", out var nameEl) ? nameEl.GetString() : null;
-                        if (string.IsNullOrWhiteSpace(name))
-                            _settings.CustomNames.Remove(devId);
-                        else
-                            _settings.CustomNames[devId] = name.Trim();
+                        _monitor.SetDeviceHidden(hId, true);
+                    }
+                    break;
 
-                        if (payload.TryGetProperty("kind", out var kindEl) && kindEl.GetString() is string kind && !string.IsNullOrWhiteSpace(kind))
-                            _settings.CustomKinds[devId] = kind;
+                case "restoreDevice":
+                    if (payload.ValueKind == JsonValueKind.Object &&
+                        payload.TryGetProperty("id", out var resId) &&
+                        resId.GetString() is string rId)
+                    {
+                        _monitor.SetDeviceHidden(rId, false);
+                    }
+                    break;
 
-                        if (payload.TryGetProperty("customImage", out var imgEl))
-                        {
-                            string? img = imgEl.GetString();
-                            if (string.IsNullOrWhiteSpace(img))
-                                _settings.CustomImages.Remove(devId);
-                            else
-                                _settings.CustomImages[devId] = img;
-                        }
+                case "purgeDevice":
+                    if (payload.ValueKind == JsonValueKind.Object &&
+                        payload.TryGetProperty("id", out var purId) &&
+                        purId.GetString() is string pId)
+                    {
+                        _monitor.PurgeDevice(pId);
+                    }
+                    break;
 
-                        SettingsStore.Save(_settings);
-                        PushSnapshot(_monitor.GetCurrentSnapshot());
+                case "getHistory":
+                    if (payload.ValueKind == JsonValueKind.Object &&
+                        payload.TryGetProperty("id", out var histId) &&
+                        histId.GetString() is string dId)
+                    {
+                        var history = _monitor.GetDeviceHistory(dId);
+                        Send("deviceHistory", history);
+                    }
+                    break;
+
+                case "testSound":
+                    if (payload.ValueKind == JsonValueKind.Object &&
+                        payload.TryGetProperty("kind", out var sndKind) &&
+                        sndKind.GetString() is string k)
+                    {
+                        _monitor.TriggerTestNotification(k);
                     }
                     break;
 
@@ -149,6 +171,61 @@ public sealed class BridgeHost : IDisposable
         }
     }
 
+    private void HandleDeviceCustomize(JsonElement payload)
+    {
+        if (payload.ValueKind != JsonValueKind.Object ||
+            !payload.TryGetProperty("id", out var idEl) ||
+            idEl.GetString() is not string devId)
+            return;
+
+        if (payload.TryGetProperty("name", out var nameEl))
+        {
+            string? name = nameEl.GetString();
+            if (string.IsNullOrWhiteSpace(name))
+                _settings.CustomNames.Remove(devId);
+            else
+                _settings.CustomNames[devId] = name.Trim();
+        }
+
+        if (payload.TryGetProperty("kind", out var kindEl) &&
+            kindEl.GetString() is string kind &&
+            !string.IsNullOrWhiteSpace(kind))
+        {
+            _settings.CustomKinds[devId] = kind;
+        }
+
+        if (payload.TryGetProperty("customImage", out var imgEl))
+        {
+            string? img = imgEl.GetString();
+            if (string.IsNullOrWhiteSpace(img))
+                _settings.CustomImages.Remove(devId);
+            else
+                _settings.CustomImages[devId] = img;
+        }
+
+        if (payload.TryGetProperty("customColor", out var colEl))
+        {
+            string? col = colEl.GetString();
+            if (string.IsNullOrWhiteSpace(col))
+                _settings.CustomColors.Remove(devId);
+            else
+                _settings.CustomColors[devId] = col.Trim();
+        }
+
+        if (payload.TryGetProperty("excludeFromTray", out var exclEl) &&
+            exclEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            if (exclEl.GetBoolean())
+                _settings.TrayIgnoredDeviceIds.Add(devId);
+            else
+                _settings.TrayIgnoredDeviceIds.Remove(devId);
+        }
+
+        SettingsStore.Save(_settings);
+        _onSettingsChanged();
+        PushSnapshot(_monitor.GetCurrentSnapshot());
+    }
+
     private void ApplySettingsPatch(JsonElement patch)
     {
         if (patch.ValueKind != JsonValueKind.Object) return;
@@ -157,6 +234,8 @@ public sealed class BridgeHost : IDisposable
 
         if (patch.TryGetProperty("themeMode", out var tm) && tm.GetString() is string s1)
             _settings.ThemeMode = s1;
+        if (patch.TryGetProperty("accentColor", out var ac) && ac.GetString() is string sAc && !string.IsNullOrWhiteSpace(sAc))
+            _settings.AccentColor = sAc.Trim();
         if (patch.TryGetProperty("glassStyle", out var gs) && gs.GetString() is string s2)
             _settings.GlassStyle = s2;
         if (patch.TryGetProperty("viewMode", out var vm) && vm.GetString() is string s3)
@@ -168,7 +247,23 @@ public sealed class BridgeHost : IDisposable
         if (patch.TryGetProperty("lowBatteryThreshold", out var lt) && lt.TryGetInt32(out int thr))
             _settings.LowBatteryThreshold = Math.Clamp(thr, 5, 50);
         if (patch.TryGetProperty("lowBatteryAlertEnabled", out var la) && la.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
             _settings.LowBatteryAlertEnabled = la.GetBoolean();
+            _settings.NotifyLowOneHour = la.GetBoolean();
+        }
+        if (patch.TryGetProperty("notifyLowOneHour", out var nl) && nl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            _settings.NotifyLowOneHour = nl.GetBoolean();
+            _settings.LowBatteryAlertEnabled = nl.GetBoolean();
+        }
+        if (patch.TryGetProperty("notifyChargeStart", out var nc) && nc.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            _settings.NotifyChargeStart = nc.GetBoolean();
+        if (patch.TryGetProperty("notifyChargeFull", out var nf) && nf.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            _settings.NotifyChargeFull = nf.GetBoolean();
+        if (patch.TryGetProperty("soundEnabled", out var se) && se.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            _settings.SoundEnabled = se.GetBoolean();
+        if (patch.TryGetProperty("hoverPeekEnabled", out var hp) && hp.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            _settings.HoverPeekEnabled = hp.GetBoolean();
         if (patch.TryGetProperty("showSystemBattery", out var sb) && sb.ValueKind is JsonValueKind.True or JsonValueKind.False)
         {
             _settings.ShowSystemBattery = sb.GetBoolean();
@@ -212,6 +307,6 @@ public sealed class BridgeHost : IDisposable
         if (_disposed) return;
         _disposed = true;
         _monitor.SnapshotUpdated -= PushSnapshot;
-        _monitor.LowBatteryTriggered -= PushLowBatteryAlert;
+        _monitor.NotificationTriggered -= PushBatteryNotification;
     }
 }

@@ -11,6 +11,7 @@ internal static class Win11DwmHelper
 {
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_TOOLWINDOW = 0x00000080;
+    private const int WS_EX_NOACTIVATE = 0x08000000;
 
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
@@ -59,12 +60,13 @@ internal static class Win11DwmHelper
         });
     }
 
-    public static void ApplyHwndAcrylicAndRoundCorners(IntPtr hwnd, bool isDark)
+    public static void ApplyHwndAcrylicAndRoundCorners(IntPtr hwnd, bool isDark, bool noActivate = false)
     {
         if (hwnd == IntPtr.Zero) return;
 
         int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
-        SetWindowLong(hwnd, GWL_EXSTYLE, exStyle | WS_EX_TOOLWINDOW);
+        int flags = WS_EX_TOOLWINDOW | (noActivate ? WS_EX_NOACTIVATE : 0);
+        SetWindowLong(hwnd, GWL_EXSTYLE, exStyle | flags);
 
         var source = HwndSource.FromHwnd(hwnd);
         if (source?.CompositionTarget != null)
@@ -82,6 +84,18 @@ internal static class Win11DwmHelper
         DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
 
         UpdateDarkMode(hwnd, isDark);
+    }
+
+    public static System.Windows.Media.Color ParseHexColor(string? hex, System.Windows.Media.Color fallback)
+    {
+        if (string.IsNullOrWhiteSpace(hex)) return fallback;
+        try
+        {
+            var obj = System.Windows.Media.ColorConverter.ConvertFromString(hex.Trim());
+            if (obj is System.Windows.Media.Color c) return c;
+        }
+        catch { }
+        return fallback;
     }
 
     public static void UpdateDarkMode(IntPtr hwnd, bool isDark)

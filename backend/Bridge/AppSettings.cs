@@ -9,6 +9,9 @@ public sealed class AppSettings
     /// <summary>system | light | dark</summary>
     public string ThemeMode { get; set; } = "system";
 
+    /// <summary>Global UI accent color hex (Apple palette or custom hex)</summary>
+    public string AccentColor { get; set; } = "#0A84FF";
+
     /// <summary>liquid-glass | classic-frost</summary>
     public string GlassStyle { get; set; } = "liquid-glass";
 
@@ -21,24 +24,32 @@ public sealed class AppSettings
     public int RefreshIntervalSeconds { get; set; } = 30;
     public int LowBatteryThreshold { get; set; } = 20;
     public bool LowBatteryAlertEnabled { get; set; } = true;
+    public bool NotifyLowOneHour { get; set; } = true;
+    public bool NotifyChargeStart { get; set; } = true;
+    public bool NotifyChargeFull { get; set; } = true;
+    public bool SoundEnabled { get; set; } = true;
+    public bool HoverPeekEnabled { get; set; } = true;
     public bool ShowSystemBattery { get; set; } = false;
     public bool DemoMode { get; set; } = false;
 
     /// <summary>Auto-launch silently to system tray at Windows logon</summary>
     public bool AutoStart { get; set; } = true;
 
-    /// <summary>Global hotkey Alt+Shift+B to toggle battery popup anywhere (even inside fullscreen games)</summary>
+    /// <summary>Global hotkey Alt+Shift+B to toggle battery popup anywhere</summary>
     public bool GlobalHotkeyEnabled { get; set; } = true;
 
-    /// <summary>When false (default), uses instant TrySuspendAsync (<15ms popup); when true, fully disposes after 10 min idle</summary>
+    /// <summary>When false (default), stays hot in RAM for instant popup</summary>
     public bool LowMemoryAutoDispose { get; set; } = false;
 
     public int IdleDisposeSeconds { get; set; } = 600;
-
     public bool LiveDesktopRefraction { get; set; } = true;
+
     public Dictionary<string, string> CustomNames { get; set; } = new();
     public Dictionary<string, string> CustomKinds { get; set; } = new();
     public Dictionary<string, string> CustomImages { get; set; } = new();
+    public Dictionary<string, string> CustomColors { get; set; } = new();
+    public HashSet<string> HiddenDeviceIds { get; set; } = new();
+    public HashSet<string> TrayIgnoredDeviceIds { get; set; } = new();
 
     public bool EffectiveDarkMode()
     {
@@ -78,10 +89,14 @@ public static class SettingsStore
                 if (settings != null)
                 {
                     settings.AutoStart = IsAutoStartEnabled();
-                    settings.IdleDisposeSeconds = Math.Clamp(settings.IdleDisposeSeconds, 60, 1800);
+                    settings.IdleDisposeSeconds = Math.Clamp(settings.IdleDisposeSeconds, 60, 3600);
+                    if (string.IsNullOrWhiteSpace(settings.AccentColor)) settings.AccentColor = "#0A84FF";
                     settings.CustomNames ??= new();
                     settings.CustomKinds ??= new();
                     settings.CustomImages ??= new();
+                    settings.CustomColors ??= new();
+                    settings.HiddenDeviceIds ??= new();
+                    settings.TrayIgnoredDeviceIds ??= new();
                     return settings;
                 }
             }

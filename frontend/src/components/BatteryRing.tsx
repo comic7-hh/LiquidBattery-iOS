@@ -8,6 +8,7 @@ interface BatteryRingProps {
   kind: DeviceKind;
   imageKey?: string | null;
   customImage?: string | null;
+  customColor?: string | null;
   useRealImage?: boolean;
   isCharging: boolean;
   isSleeping: boolean;
@@ -16,6 +17,7 @@ interface BatteryRingProps {
   strokeWidth?: number;
   iconSize?: number;
   isDark?: boolean;
+  paused?: boolean;
 }
 
 export function getBatteryAccent(
@@ -23,7 +25,17 @@ export function getBatteryAccent(
   isCharging: boolean,
   lowThreshold: number,
   isDark: boolean,
+  customColor?: string | null,
 ): { start: string; end: string; glow: string; solid: string } {
+  if (customColor && customColor.trim().startsWith('#')) {
+    const hex = customColor.trim();
+    return {
+      start: hex,
+      end: hex,
+      glow: `${hex}66`,
+      solid: hex,
+    };
+  }
   if (percent === null) {
     return isDark
       ? { start: '#64D2FF', end: '#0A84FF', glow: 'rgba(10, 132, 255, 0.36)', solid: '#0A84FF' }
@@ -49,17 +61,12 @@ export function getBatteryAccent(
     : { start: '#28CD41', end: '#34C759', glow: 'rgba(52, 199, 89, 0.28)', solid: '#28CD41' };
 }
 
-/**
- * Full-motion Apple iOS Batteries Circular Progress Ring:
- * - Spring-unfolding progress arc
- * - Zero-blur radial-gradient breathing halo (pure GPU opacity/scale)
- * - Spring pop-in charging lightning & sleep badges
- */
 export const BatteryRing: React.FC<BatteryRingProps> = ({
   percent,
   kind,
   imageKey,
   customImage,
+  customColor,
   useRealImage = true,
   isCharging,
   isSleeping,
@@ -68,6 +75,7 @@ export const BatteryRing: React.FC<BatteryRingProps> = ({
   strokeWidth = 4.6,
   iconSize = 31,
   isDark = true,
+  paused = false,
 }) => {
   const gradId = useId();
   const radius = (size - strokeWidth) / 2;
@@ -75,7 +83,7 @@ export const BatteryRing: React.FC<BatteryRingProps> = ({
   const clamped = percent === null ? 0 : Math.max(0, Math.min(100, percent));
   const effectiveRatio = percent === null ? 0.25 : Math.max(clamped / 100, 0.03);
   const dashOffset = circumference * (1 - effectiveRatio);
-  const accent = getBatteryAccent(percent, isCharging, lowThreshold, isDark);
+  const accent = getBatteryAccent(percent, isCharging, lowThreshold, isDark, customColor);
   const isLow = percent !== null && !isCharging && percent <= lowThreshold;
 
   const isShot = typeof window !== 'undefined' && window.location.search.includes('shot=');
@@ -86,8 +94,8 @@ export const BatteryRing: React.FC<BatteryRingProps> = ({
       className="relative inline-flex items-center justify-center shrink-0"
       style={{ width: size, height: size }}
     >
-      {/* Pure GPU radial-gradient breathing halo (no CSS filter:blur raster cost!) */}
-      {(isCharging || isLow) && (
+      {/* Pure GPU radial-gradient breathing halo (auto-paused when popup hidden) */}
+      {(isCharging || isLow) && !paused && (
         <motion.div
           className="absolute -inset-2 rounded-full pointer-events-none"
           style={{
@@ -143,7 +151,6 @@ export const BatteryRing: React.FC<BatteryRingProps> = ({
         )}
       </svg>
 
-      {/* Centered authentic device photo or SF Symbol */}
       <div
         className="absolute inset-0 flex items-center justify-center text-primary-ios"
         style={{ opacity: isSleeping ? 0.68 : 1 }}
@@ -166,9 +173,9 @@ export const BatteryRing: React.FC<BatteryRingProps> = ({
           style={{
             width: Math.max(15, Math.round(size * 0.27)),
             height: Math.max(15, Math.round(size * 0.27)),
-            background: accent.solid,
+            background: '#30D158',
             color: '#fff',
-            boxShadow: `0 2px 6px ${accent.glow}`,
+            boxShadow: '0 2px 6px rgba(48, 209, 88, 0.45)',
           }}
         >
           <BoltIcon size={Math.max(9, Math.round(size * 0.16))} className="ios-pulse-soft" />

@@ -162,13 +162,14 @@ public sealed class TrayContextMenuWindow : Window
 
         if (isChecked.HasValue)
         {
+            var accent = Win11DwmHelper.ParseHexColor(_settings.AccentColor, System.Windows.Media.Color.FromRgb(48, 209, 88));
             var badge = new Border
             {
                 Width = 18,
                 Height = 18,
                 CornerRadius = new CornerRadius(9),
                 Background = isChecked.Value
-                    ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(48, 209, 88))
+                    ? new SolidColorBrush(accent)
                     : new SolidColorBrush(System.Windows.Media.Color.FromArgb(40, 128, 128, 136)),
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = isChecked.Value

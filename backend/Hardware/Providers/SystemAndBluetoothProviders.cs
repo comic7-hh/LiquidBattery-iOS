@@ -60,19 +60,36 @@ public sealed class BluetoothPnpProvider : IBatteryProvider
 
     private static string GuessKind(string name, bool isHfp = false)
     {
-        if (isHfp) return "headset";
-
         if (name.Contains("Enco", StringComparison.OrdinalIgnoreCase) ||
-            name.Contains("OPPO", StringComparison.OrdinalIgnoreCase) ||
             name.Contains("AirPods", StringComparison.OrdinalIgnoreCase) ||
             name.Contains("Buds", StringComparison.OrdinalIgnoreCase) ||
-            name.Contains("Headset", StringComparison.OrdinalIgnoreCase) ||
             name.Contains("Earbuds", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("FreeBuds", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("WF-", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("TWS", StringComparison.OrdinalIgnoreCase))
+            return "earbuds";
+
+        if (name.Contains("Speaker", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("HomePod", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("Marshall", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("JBL", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("音箱", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("音响", StringComparison.OrdinalIgnoreCase))
+            return "speaker";
+
+        if (name.Contains("Mic", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("麦克风", StringComparison.OrdinalIgnoreCase))
+            return "mic";
+
+        if (isHfp) return "headset";
+
+        if (name.Contains("OPPO", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("Headset", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("Headphone", StringComparison.OrdinalIgnoreCase) ||
             name.Contains("Sony", StringComparison.OrdinalIgnoreCase) ||
             name.Contains("Bose", StringComparison.OrdinalIgnoreCase) ||
             name.Contains("iKF", StringComparison.OrdinalIgnoreCase) ||
             name.Contains("WH-", StringComparison.OrdinalIgnoreCase) ||
-            name.Contains("WF-", StringComparison.OrdinalIgnoreCase) ||
             name.Contains("耳机", StringComparison.OrdinalIgnoreCase))
             return "headset";
 

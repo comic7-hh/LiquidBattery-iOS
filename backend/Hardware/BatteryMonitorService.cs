@@ -20,16 +20,21 @@ public sealed class BatteryMonitorService : IDisposable
 
     private readonly List<IBatteryProvider> _providers;
     private readonly SystemBatteryProvider _systemProvider = new();
+    private readonly BatteryHistoryStore _historyStore = new();
     private readonly SemaphoreSlim _scanLock = new(1, 1);
-    private readonly HashSet<string> _alertedLowDevices = new();
+
     private readonly Dictionary<string, DeviceBatteryInfo> _persistedCache;
+    private readonly Dictionary<string, (bool WasCharging, int? LastPercent)> _prevObserved = new();
+    private readonly Dictionary<string, DateTime> _notificationCooldowns = new();
+
     private System.Threading.Timer? _timer;
     private AppSettings _settings;
     private List<DeviceBatteryInfo> _latestDevices = new();
+    private List<UnsupportedDeviceInfo> _latestUnsupported = new();
     private long _lastUpdated;
 
     public event Action<DeviceSnapshotPayload>? SnapshotUpdated;
-    public event Action<DeviceBatteryInfo>? LowBatteryTriggered;
+    public event Action<BatteryNotificationEvent>? NotificationTriggered;
 
     public BatteryMonitorService(AppSettings settings)
     {
@@ -67,13 +72,88 @@ public sealed class BatteryMonitorService : IDisposable
         _timer = new System.Threading.Timer(_ => _ = RefreshAsync(), null, TimeSpan.FromSeconds(seconds), TimeSpan.FromSeconds(seconds));
     }
 
-    public DeviceSnapshotPayload GetCurrentSnapshot() => new()
+    public DeviceSnapshotPayload GetCurrentSnapshot()
     {
-        Devices = ApplyUserOverrides(_latestDevices),
-        UpdatedAt = _lastUpdated == 0 ? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() : _lastUpdated,
-        SystemDarkMode = SettingsStore.IsWindowsDarkMode(),
-        Settings = _settings
-    };
+        var (visible, hidden) = BuildSplitDeviceLists(_latestDevices);
+        return new DeviceSnapshotPayload
+        {
+            Devices = visible,
+            HiddenDevices = hidden,
+            UnsupportedDevices = _latestUnsupported.ToList(),
+            UpdatedAt = _lastUpdated == 0 ? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() : _lastUpdated,
+            SystemDarkMode = SettingsStore.IsWindowsDarkMode(),
+            Settings = _settings
+        };
+    }
+
+    public DeviceHistoryPayload GetDeviceHistory(string deviceId)
+    {
+        var dev = _latestDevices.FirstOrDefault(d => d.Id == deviceId)
+                  ?? (_persistedCache.TryGetValue(deviceId, out var cached) ? cached : null);
+        bool isDemo = dev?.IsDemo ?? deviceId.StartsWith("demo:", StringComparison.OrdinalIgnoreCase);
+        return _historyStore.GetHistory(deviceId, isDemo, dev?.BatteryPercent, dev?.IsCharging ?? false);
+    }
+
+    public void SetDeviceHidden(string deviceId, bool hidden)
+    {
+        if (hidden)
+            _settings.HiddenDeviceIds.Add(deviceId);
+        else
+            _settings.HiddenDeviceIds.Remove(deviceId);
+
+        SettingsStore.Save(_settings);
+        SnapshotUpdated?.Invoke(GetCurrentSnapshot());
+    }
+
+    public void PurgeDevice(string deviceId)
+    {
+        _settings.HiddenDeviceIds.Remove(deviceId);
+        _settings.TrayIgnoredDeviceIds.Remove(deviceId);
+        _settings.CustomNames.Remove(deviceId);
+        _settings.CustomKinds.Remove(deviceId);
+        _settings.CustomImages.Remove(deviceId);
+        _settings.CustomColors.Remove(deviceId);
+        _persistedCache.Remove(deviceId);
+        _historyStore.ClearDeviceHistory(deviceId);
+
+        SavePersistedCache();
+        SettingsStore.Save(_settings);
+        SnapshotUpdated?.Invoke(GetCurrentSnapshot());
+    }
+
+    public void TriggerTestNotification(string eventKind)
+    {
+        var sample = _latestDevices.FirstOrDefault() ?? BuildDemoDevices()[0];
+        var clone = sample.Clone();
+        string label = string.IsNullOrWhiteSpace(clone.CustomName) ? clone.Name : clone.CustomName!;
+
+        BatteryNotificationEvent ev = eventKind switch
+        {
+            "charge_start" => new BatteryNotificationEvent
+            {
+                EventKind = "charge_start",
+                Title = "开始充电",
+                Message = $"{label} 已接入电源，当前电量 {clone.BatteryPercent ?? 68}%",
+                Device = clone
+            },
+            "charge_full" => new BatteryNotificationEvent
+            {
+                EventKind = "charge_full",
+                Title = "电量已充满",
+                Message = $"{label} 已充电至 100%，可拔掉电源线",
+                Device = clone
+            },
+            _ => new BatteryNotificationEvent
+            {
+                EventKind = "low_one_hour",
+                Title = "预计约 1 小时后耗尽",
+                Message = $"{label} 仅剩约 55 分钟可用电量，建议尽快充电",
+                Device = clone
+            }
+        };
+
+        NotificationTriggered?.Invoke(ev);
+    }
 
     public async Task<DeviceSnapshotPayload> RefreshAsync(CancellationToken ct = default)
     {
@@ -85,10 +165,12 @@ public sealed class BatteryMonitorService : IDisposable
         try
         {
             var allDevices = new List<DeviceBatteryInfo>();
+            List<UnsupportedDeviceInfo> unsupported;
 
             if (_settings.DemoMode)
             {
                 allDevices.AddRange(BuildDemoDevices());
+                unsupported = BuildDemoUnsupportedDevices();
             }
             else
             {
@@ -132,12 +214,13 @@ public sealed class BatteryMonitorService : IDisposable
                     .Where(d => d.Connection != "bluetooth" || !existingNames.Contains(d.Name))
                     .ToList();
 
-                // Merge with persisted cache for sleeping devices & persist fresh readings
+                // Merge with persisted cache for sleeping devices & persist fresh readings + history samples
                 bool cacheDirty = false;
                 foreach (var d in allDevices)
                 {
                     if (d.BatteryPercent.HasValue && !d.IsSleeping)
                     {
+                        _historyStore.RecordSample(d);
                         _persistedCache[d.Id] = d.Clone();
                         cacheDirty = true;
                     }
@@ -150,13 +233,16 @@ public sealed class BatteryMonitorService : IDisposable
                     }
                 }
                 if (cacheDirty) SavePersistedCache();
+
+                unsupported = await Task.Run(() => DiscoverUnsupportedDevices(endpoints, allDevices), ct);
             }
 
             _latestDevices = allDevices;
+            _latestUnsupported = unsupported;
             _lastUpdated = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
             var snapshot = GetCurrentSnapshot();
-            CheckLowBatteryAlerts(snapshot.Devices);
+            EvaluateNotifications(snapshot.Devices);
             SnapshotUpdated?.Invoke(snapshot);
             return snapshot;
         }
@@ -194,6 +280,133 @@ public sealed class BatteryMonitorService : IDisposable
         });
     }
 
+    private static List<UnsupportedDeviceInfo> DiscoverUnsupportedDevices(
+        IReadOnlyList<HidEndpointInfo> endpoints,
+        IReadOnlyList<DeviceBatteryInfo> supportedDevices)
+    {
+        var results = new List<UnsupportedDeviceInfo>();
+
+        var supportedVidPids = new HashSet<string>(
+            supportedDevices
+                .Where(d => !string.IsNullOrWhiteSpace(d.VendorId) && !string.IsNullOrWhiteSpace(d.ProductId))
+                .Select(d => $"{d.VendorId}:{d.ProductId}"),
+            StringComparer.OrdinalIgnoreCase);
+
+        var supportedBtNames = new HashSet<string>(
+            supportedDevices
+                .Where(d => d.Connection == "bluetooth")
+                .Select(d => d.Name),
+            StringComparer.OrdinalIgnoreCase);
+
+        // Internal laptop / motherboard VIDs to ignore
+        var ignoredVids = new HashSet<ushort> { 0x0000, 0x8087, 0x04F3, 0x06CB, 0x1022, 0x0B05, 0x1462, 0x048D };
+
+        // 1. Scan unclaimed USB/HID physical peripherals (only real HID#VID_ external paths)
+        var hidGroups = endpoints
+            .Where(e => e.VendorId != 0 &&
+                        !ignoredVids.Contains(e.VendorId) &&
+                        e.Path.Contains("vid_", StringComparison.OrdinalIgnoreCase))
+            .GroupBy(e => (e.VendorId, e.ProductId));
+
+        foreach (var group in hidGroups)
+        {
+            string vid = $"{group.Key.VendorId:X4}";
+            string pid = $"{group.Key.ProductId:X4}";
+            string vidPid = $"{vid}:{pid}";
+            if (supportedVidPids.Contains(vidPid)) continue;
+
+            // Check if this VID:PID is an actual interactive peripheral (mouse/keyboard/gamepad/audio/wireless dongle)
+            bool hasMouse = group.Any(e => e.UsagePage == 0x0001 && e.Usage == 0x0002);
+            bool hasKeyboard = group.Any(e => e.UsagePage == 0x0001 && e.Usage == 0x0006);
+            bool hasGamepad = group.Any(e => e.UsagePage == 0x0001 && (e.Usage == 0x0004 || e.Usage == 0x0005));
+            bool hasVendorPage = group.Any(e => e.UsagePage >= 0xFF00);
+
+            string product = group.Select(e => e.Product).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s)) ?? "";
+            string mfg = group.Select(e => e.Manufacturer).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s)) ?? "";
+            string combined = $"{mfg} {product}";
+
+            bool looksWireless =
+                combined.Contains("2.4G", StringComparison.OrdinalIgnoreCase) ||
+                combined.Contains("Wireless", StringComparison.OrdinalIgnoreCase) ||
+                combined.Contains("Receiver", StringComparison.OrdinalIgnoreCase) ||
+                combined.Contains("Dongle", StringComparison.OrdinalIgnoreCase) ||
+                combined.Contains("Nano", StringComparison.OrdinalIgnoreCase) ||
+                combined.Contains("无线", StringComparison.OrdinalIgnoreCase) ||
+                combined.Contains("接收器", StringComparison.OrdinalIgnoreCase);
+
+            if (!hasMouse && !hasKeyboard && !hasGamepad && !looksWireless)
+                continue;
+
+            // Skip virtual/internal Microsoft touchpads or generic system controls
+            if (group.Key.VendorId == 0x045E && !looksWireless && !hasGamepad &&
+                (combined.Contains("Touch", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(product)))
+                continue;
+
+            string displayName = !string.IsNullOrWhiteSpace(product)
+                ? product
+                : (!string.IsNullOrWhiteSpace(mfg) ? $"{mfg} USB 外设" : $"USB 外设 ({vidPid})");
+
+            string category;
+            string reason;
+            if (looksWireless || (hasVendorPage && (hasMouse || hasKeyboard || hasGamepad)))
+            {
+                category = "unknown24g";
+                reason = "发现 2.4G / 私有协议接收器，当前尚未适配该型号的私有电量报文";
+            }
+            else
+            {
+                category = "wired";
+                reason = "标准 USB HID 有线外设，硬件未向系统暴露电池电量接口";
+            }
+
+            var sampleEp = group.FirstOrDefault(e => e.UsagePage >= 0xFF00) ?? group.First();
+            results.Add(new UnsupportedDeviceInfo
+            {
+                Id = $"unsup:hid:{vidPid}",
+                Name = displayName,
+                Manufacturer = string.IsNullOrWhiteSpace(mfg) ? null : mfg,
+                VendorId = vid,
+                ProductId = pid,
+                UsagePage = $"0x{sampleEp.UsagePage:X4}",
+                Category = category,
+                Reason = reason
+            });
+        }
+
+        // 2. Scan currently connected Bluetooth devices that did not expose HFP / BLE GATT battery
+        foreach (var bt in Win32Hid.EnumerateConnectedBluetoothDevices())
+        {
+            string cleanName = bt.Name
+                .Replace("Hands-Free AG Audio", "", StringComparison.OrdinalIgnoreCase)
+                .Replace("Hands-Free AG", "", StringComparison.OrdinalIgnoreCase)
+                .Replace("Hands-Free", "", StringComparison.OrdinalIgnoreCase)
+                .Replace("Stereo", "", StringComparison.OrdinalIgnoreCase)
+                .Trim(' ', '-', '_');
+            if (string.IsNullOrWhiteSpace(cleanName)) cleanName = bt.Name;
+
+            bool alreadySupported = supportedBtNames.Any(sn =>
+                sn.Equals(cleanName, StringComparison.OrdinalIgnoreCase) ||
+                cleanName.Contains(sn, StringComparison.OrdinalIgnoreCase) ||
+                sn.Contains(cleanName, StringComparison.OrdinalIgnoreCase));
+
+            if (alreadySupported) continue;
+
+            results.Add(new UnsupportedDeviceInfo
+            {
+                Id = $"unsup:bt:{bt.Mac}",
+                Name = cleanName,
+                Manufacturer = bt.IsBle ? "Bluetooth LE" : "Classic Bluetooth",
+                VendorId = bt.Mac[..6],
+                ProductId = bt.Mac[6..],
+                UsagePage = bt.IsBle ? "BLE" : "BT",
+                Category = "bluetooth",
+                Reason = "蓝牙已连接，但设备未向 Windows 暴露标准 HFP 或 BLE 0x180F 电量服务"
+            });
+        }
+
+        return results;
+    }
+
     private static string? MatchProviderLabel(HidEndpointInfo e)
     {
         if (e.VendorId == 0x046D && e.UsagePage == 0xFF00) return "Logitech HID++ 2.0";
@@ -206,28 +419,59 @@ public sealed class BatteryMonitorService : IDisposable
         return null;
     }
 
-    private List<DeviceBatteryInfo> ApplyUserOverrides(List<DeviceBatteryInfo> devices)
+    private (List<DeviceBatteryInfo> Visible, List<DeviceBatteryInfo> Hidden) BuildSplitDeviceLists(List<DeviceBatteryInfo> devices)
     {
-        var list = new List<DeviceBatteryInfo>(devices.Count);
+        var visible = new List<DeviceBatteryInfo>();
+        var hidden = new List<DeviceBatteryInfo>();
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         foreach (var d in devices)
         {
-            var clone = d.Clone();
-            clone.ImageKey ??= InferBuiltInImageKey(clone);
-            if (_settings.CustomNames.TryGetValue(clone.Id, out var customName) && !string.IsNullOrWhiteSpace(customName))
-            {
-                clone.CustomName = customName;
-            }
-            if (_settings.CustomKinds.TryGetValue(clone.Id, out var customKind) && !string.IsNullOrWhiteSpace(customKind))
-            {
-                clone.Kind = customKind;
-            }
-            if (_settings.CustomImages.TryGetValue(clone.Id, out var customImg) && !string.IsNullOrWhiteSpace(customImg))
-            {
-                clone.CustomImage = customImg;
-            }
-            list.Add(clone);
+            seenIds.Add(d.Id);
+            var enriched = ApplyUserOverridesSingle(d);
+            if (enriched.IsHidden)
+                hidden.Add(enriched);
+            else
+                visible.Add(enriched);
         }
-        return list;
+
+        // Also surface previously-cached devices that the user hid, even if currently unplugged/offline,
+        // so they can always be one-click restored or purged on the "All Devices" page.
+        if (!_settings.DemoMode)
+        {
+            foreach (var hiddenId in _settings.HiddenDeviceIds)
+            {
+                if (seenIds.Contains(hiddenId)) continue;
+                if (_persistedCache.TryGetValue(hiddenId, out var cached))
+                {
+                    var clone = ApplyUserOverridesSingle(cached);
+                    clone.IsOnline = false;
+                    clone.IsHidden = true;
+                    hidden.Add(clone);
+                }
+            }
+        }
+
+        return (visible, hidden);
+    }
+
+    private DeviceBatteryInfo ApplyUserOverridesSingle(DeviceBatteryInfo d)
+    {
+        var clone = d.Clone();
+        clone.ImageKey ??= InferBuiltInImageKey(clone);
+        if (_settings.CustomNames.TryGetValue(clone.Id, out var customName) && !string.IsNullOrWhiteSpace(customName))
+            clone.CustomName = customName;
+        if (_settings.CustomKinds.TryGetValue(clone.Id, out var customKind) && !string.IsNullOrWhiteSpace(customKind))
+            clone.Kind = customKind;
+        if (_settings.CustomImages.TryGetValue(clone.Id, out var customImg) && !string.IsNullOrWhiteSpace(customImg))
+            clone.CustomImage = customImg;
+        if (_settings.CustomColors.TryGetValue(clone.Id, out var customCol) && !string.IsNullOrWhiteSpace(customCol))
+            clone.CustomColor = customCol;
+
+        clone.ExcludeFromTray = _settings.TrayIgnoredDeviceIds.Contains(clone.Id);
+        clone.IsHidden = _settings.HiddenDeviceIds.Contains(clone.Id);
+        _historyStore.EnrichEnduranceMetrics(clone);
+        return clone;
     }
 
     private static string? InferBuiltInImageKey(DeviceBatteryInfo d)
@@ -263,30 +507,99 @@ public sealed class BatteryMonitorService : IDisposable
         return null;
     }
 
-    private void CheckLowBatteryAlerts(List<DeviceBatteryInfo> devices)
+    private void EvaluateNotifications(List<DeviceBatteryInfo> devices)
     {
-        if (!_settings.LowBatteryAlertEnabled) return;
+        if (_settings.DemoMode) return;
+        var now = DateTime.UtcNow;
 
         foreach (var d in devices)
         {
-            if (!d.BatteryPercent.HasValue || d.IsCharging || d.IsSleeping)
-            {
-                _alertedLowDevices.Remove(d.Id);
-                continue;
-            }
+            if (!d.BatteryPercent.HasValue || d.IsSleeping) continue;
 
-            if (d.BatteryPercent.Value <= _settings.LowBatteryThreshold)
+            string label = string.IsNullOrWhiteSpace(d.CustomName) ? d.Name : d.CustomName!;
+            int pct = d.BatteryPercent.Value;
+
+            if (_prevObserved.TryGetValue(d.Id, out var prev))
             {
-                if (_alertedLowDevices.Add(d.Id))
+                // 1. Charge Start notification
+                if (_settings.NotifyChargeStart && !prev.WasCharging && d.IsCharging && pct < 100)
                 {
-                    LowBatteryTriggered?.Invoke(d);
+                    if (CanNotify(d.Id, "charge_start", TimeSpan.FromMinutes(2), now))
+                    {
+                        NotificationTriggered?.Invoke(new BatteryNotificationEvent
+                        {
+                            EventKind = "charge_start",
+                            Title = "开始充电",
+                            Message = $"{label} 已接入电源，当前电量 {pct}%",
+                            Device = d.Clone()
+                        });
+                    }
+                }
+
+                // 2. Charge Full notification (reached 100% from <100%)
+                if (_settings.NotifyChargeFull && pct >= 100 &&
+                    ((prev.LastPercent.HasValue && prev.LastPercent.Value < 100) || (prev.WasCharging && !d.IsCharging)))
+                {
+                    if (CanNotify(d.Id, "charge_full", TimeSpan.FromMinutes(10), now))
+                    {
+                        NotificationTriggered?.Invoke(new BatteryNotificationEvent
+                        {
+                            EventKind = "charge_full",
+                            Title = "电量已充满",
+                            Message = $"{label} 已充电至 100%，可拔掉电源线",
+                            Device = d.Clone()
+                        });
+                    }
                 }
             }
-            else if (d.BatteryPercent.Value >= _settings.LowBatteryThreshold + 5)
+
+            // 3. Low battery (~1 hour remaining, fallback to LowBatteryThreshold when history is still learning)
+            if ((_settings.NotifyLowOneHour || _settings.LowBatteryAlertEnabled) && !d.IsCharging)
             {
-                _alertedLowDevices.Remove(d.Id);
+                bool isOneHourLow = d.EstimatedRemainingMinutes.HasValue && d.EstimatedRemainingMinutes.Value <= 65;
+                bool isThresholdLow = !d.EstimatedRemainingMinutes.HasValue && pct <= _settings.LowBatteryThreshold;
+
+                if (isOneHourLow || isThresholdLow)
+                {
+                    if (CanNotify(d.Id, "low_one_hour", TimeSpan.FromMinutes(20), now))
+                    {
+                        string title = isOneHourLow ? "预计约 1 小时后耗尽" : "外设电量偏低";
+                        string msg = isOneHourLow
+                            ? $"{label} 当前 {pct}%，预计仅剩约 {d.EstimatedRemainingMinutes} 分钟可用"
+                            : $"{label} 当前仅剩 {pct}%，建议尽快充电";
+
+                        NotificationTriggered?.Invoke(new BatteryNotificationEvent
+                        {
+                            EventKind = "low_one_hour",
+                            Title = title,
+                            Message = msg,
+                            Device = d.Clone()
+                        });
+                    }
+                }
+                else if (pct >= _settings.LowBatteryThreshold + 5 && (!d.EstimatedRemainingMinutes.HasValue || d.EstimatedRemainingMinutes.Value >= 90))
+                {
+                    _notificationCooldowns.Remove($"{d.Id}:low_one_hour");
+                }
             }
+            else if (d.IsCharging)
+            {
+                _notificationCooldowns.Remove($"{d.Id}:low_one_hour");
+            }
+
+            _prevObserved[d.Id] = (d.IsCharging, pct);
         }
+    }
+
+    private bool CanNotify(string deviceId, string kind, TimeSpan cooldown, DateTime now)
+    {
+        string key = $"{deviceId}:{kind}";
+        if (_notificationCooldowns.TryGetValue(key, out var last) && (now - last) < cooldown)
+        {
+            return false;
+        }
+        _notificationCooldowns[key] = now;
+        return true;
     }
 
     private static List<DeviceBatteryInfo> BuildDemoDevices()
@@ -365,7 +678,7 @@ public sealed class BatteryMonitorService : IDisposable
                 Id = "demo:enco_free4",
                 Name = "OPPO Enco Free4",
                 ModelSubtitle = "Bluetooth Audio (HFP)",
-                Kind = "headset",
+                Kind = "earbuds",
                 Connection = "bluetooth",
                 Protocol = "Bluetooth HFP",
                 BatteryPercent = 90,
@@ -376,6 +689,32 @@ public sealed class BatteryMonitorService : IDisposable
             }
         };
     }
+
+    private static List<UnsupportedDeviceInfo> BuildDemoUnsupportedDevices() => new()
+    {
+        new()
+        {
+            Id = "unsup:demo:24g",
+            Name = "2.4G Wireless Gaming Dongle",
+            Manufacturer = "Generic RF",
+            VendorId = "248A",
+            ProductId = "8367",
+            UsagePage = "0xFFA0",
+            Category = "unknown24g",
+            Reason = "发现 2.4G / 私有协议接收器，当前尚未适配该型号的私有电量报文"
+        },
+        new()
+        {
+            Id = "unsup:demo:wired",
+            Name = "USB-C Wired Mechanical Keyboard",
+            Manufacturer = "Standard HID",
+            VendorId = "258A",
+            ProductId = "010C",
+            UsagePage = "0x0001",
+            Category = "wired",
+            Reason = "标准 USB HID 有线外设，硬件未向系统暴露电池电量接口"
+        }
+    };
 
     private static Dictionary<string, DeviceBatteryInfo> LoadPersistedCache()
     {
@@ -405,6 +744,7 @@ public sealed class BatteryMonitorService : IDisposable
     public void Dispose()
     {
         _timer?.Dispose();
+        _historyStore.Flush();
         _scanLock.Dispose();
     }
 }

@@ -24,6 +24,8 @@ public sealed class PopupHostController : IDisposable
     private DateTime _lastDeactivatedUtc = DateTime.MinValue;
     private bool _disposed;
 
+    public bool IsPopupOpen => _window != null && _window.IsOpen;
+
     public PopupHostController(
         Dispatcher uiDispatcher,
         BatteryMonitorService monitor,

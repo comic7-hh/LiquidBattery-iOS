@@ -1,6 +1,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { DeviceBatteryInfo } from '../types/device';
+import { EyeOff } from 'lucide-react';
+import { DeviceBatteryInfo, formatMinutesCompact } from '../types/device';
 import { BatteryRing } from './BatteryRing';
 import { AnimatedNumber } from './AnimatedNumber';
 import { usePointerSpecular } from '../hooks/usePointerSpecular';
@@ -11,6 +12,7 @@ interface DeviceGridCardProps {
   lowThreshold: number;
   useRealImages: boolean;
   isDark: boolean;
+  paused?: boolean;
   onSelect: (device: DeviceBatteryInfo) => void;
 }
 
@@ -28,10 +30,12 @@ export const DeviceGridCard: React.FC<DeviceGridCardProps> = ({
   lowThreshold,
   useRealImages,
   isDark,
+  paused = false,
   onSelect,
 }) => {
   const { ref, onPointerMove, onPointerLeave } = usePointerSpecular<HTMLButtonElement>();
   const displayName = device.customName || device.name;
+  const remainText = !device.isCharging ? formatMinutesCompact(device.estimatedRemainingMinutes) : null;
 
   const isShot = typeof window !== 'undefined' && window.location.search.includes('shot=');
 
@@ -44,33 +48,39 @@ export const DeviceGridCard: React.FC<DeviceGridCardProps> = ({
       onPointerMove={onPointerMove}
       onPointerLeave={onPointerLeave}
       onClick={() => onSelect(device)}
-      initial={isShot ? false : { opacity: 0, y: 12, scale: 0.92 }}
+      initial={isShot ? false : { opacity: 0, y: 10, scale: 0.94 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, scale: 0.9 }}
       transition={{
         type: 'spring',
-        stiffness: 430,
-        damping: 30,
-        mass: 0.78,
-        delay: Math.min(index * 0.04, 0.16),
+        stiffness: 440,
+        damping: 31,
+        mass: 0.76,
+        delay: Math.min(index * 0.032, 0.14),
       }}
       whileHover={{ y: -1.5 }}
       whileTap={{ scale: 0.955 }}
       className="lg-card group relative flex flex-col items-center text-center p-2.5 cursor-pointer focus:outline-none w-full"
     >
-      {/* Dynamic pointer specular highlight */}
       <div className="lg-pointer-sheen" />
 
       {/* Top micro connection pill */}
       <div className="relative z-10 w-full flex items-center justify-between mb-1 px-0.5">
-        <span
-          className="text-[9.5px] font-semibold tracking-wide px-1.5 py-0.2 rounded-full"
-          style={{
-            background: isDark ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.065)',
-            color: isDark ? 'rgba(255,255,255,0.72)' : 'rgba(15,23,42,0.62)',
-          }}
-        >
-          {CONNECTION_BADGE[device.connection] ?? 'USB'}
+        <span className="inline-flex items-center gap-1">
+          <span
+            className="text-[9.5px] font-semibold tracking-wide px-1.5 py-0.2 rounded-full"
+            style={{
+              background: isDark ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.065)',
+              color: isDark ? 'rgba(255,255,255,0.72)' : 'rgba(15,23,42,0.62)',
+            }}
+          >
+            {CONNECTION_BADGE[device.connection] ?? 'USB'}
+          </span>
+          {device.excludeFromTray && (
+            <span title="已从任务栏图标隐藏" className="text-tertiary-ios">
+              <EyeOff size={9.5} />
+            </span>
+          )}
         </span>
 
         {device.isCharging ? (
@@ -82,6 +92,8 @@ export const DeviceGridCard: React.FC<DeviceGridCardProps> = ({
           </span>
         ) : device.isSleeping ? (
           <span className="text-[9.5px] font-medium text-tertiary-ios">休眠</span>
+        ) : remainText ? (
+          <span className="text-[9.5px] tabular-nums text-tertiary-ios">剩 {remainText}</span>
         ) : device.voltageMv ? (
           <span className="text-[9.5px] tabular-nums text-tertiary-ios">
             {(device.voltageMv / 1000).toFixed(2)}V
@@ -98,6 +110,7 @@ export const DeviceGridCard: React.FC<DeviceGridCardProps> = ({
           kind={device.kind}
           imageKey={device.imageKey}
           customImage={device.customImage}
+          customColor={device.customColor}
           useRealImage={useRealImages}
           isCharging={device.isCharging}
           isSleeping={device.isSleeping}
@@ -106,6 +119,7 @@ export const DeviceGridCard: React.FC<DeviceGridCardProps> = ({
           strokeWidth={4.5}
           iconSize={31}
           isDark={isDark}
+          paused={paused}
         />
       </div>
 

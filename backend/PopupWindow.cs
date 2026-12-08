@@ -60,9 +60,9 @@ public sealed class PopupWindow : Window
         _onHiddenComplete = onHiddenComplete;
 
         Title = "LiquidBattery";
-        // Compact Apple iOS Batteries widget proportions (~46% smaller area than before)
-        Width = 316;
-        Height = 436;
+        // Compact Apple iOS Batteries widget proportions with room for history chart & All Devices sheet
+        Width = 324;
+        Height = 458;
 
         Win11DwmHelper.ConfigureFramelessAcrylicFlyout(this, _settings.EffectiveDarkMode());
 
@@ -216,7 +216,7 @@ public sealed class PopupWindow : Window
             _bridge.PushPopupHide();
 
             _hideFallbackTimer?.Dispose();
-            _hideFallbackTimer = new System.Threading.Timer(_ => CompleteHideOnUiThread(), null, 220, Timeout.Infinite);
+            _hideFallbackTimer = new System.Threading.Timer(_ => CompleteHideOnUiThread(), null, 110, Timeout.Infinite);
         });
     }
 
@@ -263,6 +263,21 @@ public sealed class PopupWindow : Window
     {
         if (_disposed) return;
 
+        // CRITICAL: Dispatch synchronously when already on UI thread so ShowAnimated() delivers
+        // stateUpdate + popupShow BEFORE Show() paints frame 0 — eliminating the blank-window flash!
+        if (Dispatcher.CheckAccess())
+        {
+            if (!_disposed && _webReady && _webView.CoreWebView2 != null)
+            {
+                try
+                {
+                    _webView.CoreWebView2.PostWebMessageAsString(json);
+                }
+                catch { }
+            }
+            return;
+        }
+
         Dispatcher.BeginInvoke(() =>
         {
             if (!_disposed && _webReady && _webView.CoreWebView2 != null)
@@ -271,9 +286,7 @@ public sealed class PopupWindow : Window
                 {
                     _webView.CoreWebView2.PostWebMessageAsString(json);
                 }
-                catch
-                {
-                }
+                catch { }
             }
         });
     }

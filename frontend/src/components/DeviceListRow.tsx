@@ -1,7 +1,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { ChevronRight } from 'lucide-react';
-import { DeviceBatteryInfo } from '../types/device';
+import { ChevronRight, EyeOff } from 'lucide-react';
+import { DeviceBatteryInfo, formatMinutesCompact } from '../types/device';
 import { BatteryRing, getBatteryAccent } from './BatteryRing';
 import { AnimatedNumber } from './AnimatedNumber';
 import { usePointerSpecular } from '../hooks/usePointerSpecular';
@@ -12,6 +12,7 @@ interface DeviceListRowProps {
   lowThreshold: number;
   useRealImages: boolean;
   isDark: boolean;
+  paused?: boolean;
   onSelect: (device: DeviceBatteryInfo) => void;
 }
 
@@ -29,11 +30,19 @@ export const DeviceListRow: React.FC<DeviceListRowProps> = ({
   lowThreshold,
   useRealImages,
   isDark,
+  paused = false,
   onSelect,
 }) => {
   const { ref, onPointerMove, onPointerLeave } = usePointerSpecular<HTMLButtonElement>();
   const displayName = device.customName || device.name;
-  const accent = getBatteryAccent(device.batteryPercent, device.isCharging, lowThreshold, isDark);
+  const accent = getBatteryAccent(
+    device.batteryPercent,
+    device.isCharging,
+    lowThreshold,
+    isDark,
+    device.customColor,
+  );
+  const remainText = !device.isCharging ? formatMinutesCompact(device.estimatedRemainingMinutes) : null;
 
   const isShot = typeof window !== 'undefined' && window.location.search.includes('shot=');
 
@@ -46,7 +55,7 @@ export const DeviceListRow: React.FC<DeviceListRowProps> = ({
       onPointerMove={onPointerMove}
       onPointerLeave={onPointerLeave}
       onClick={() => onSelect(device)}
-      initial={isShot ? false : { opacity: 0, x: -10, scale: 0.97 }}
+      initial={isShot ? false : { opacity: 0, x: -8, scale: 0.97 }}
       animate={{ opacity: 1, x: 0, scale: 1 }}
       exit={{ opacity: 0, x: 10 }}
       transition={{
@@ -54,7 +63,7 @@ export const DeviceListRow: React.FC<DeviceListRowProps> = ({
         stiffness: 430,
         damping: 31,
         mass: 0.76,
-        delay: Math.min(index * 0.038, 0.15),
+        delay: Math.min(index * 0.032, 0.14),
       }}
       whileTap={{ scale: 0.972 }}
       className="lg-card group relative flex items-center gap-2.5 px-2.5 py-2 text-left cursor-pointer focus:outline-none w-full"
@@ -67,6 +76,7 @@ export const DeviceListRow: React.FC<DeviceListRowProps> = ({
           kind={device.kind}
           imageKey={device.imageKey}
           customImage={device.customImage}
+          customColor={device.customColor}
           useRealImage={useRealImages}
           isCharging={device.isCharging}
           isSleeping={device.isSleeping}
@@ -75,6 +85,7 @@ export const DeviceListRow: React.FC<DeviceListRowProps> = ({
           strokeWidth={3.8}
           iconSize={24}
           isDark={isDark}
+          paused={paused}
         />
       </div>
 
@@ -92,6 +103,11 @@ export const DeviceListRow: React.FC<DeviceListRowProps> = ({
           >
             {CONNECTION_LABEL[device.connection] ?? 'USB'}
           </span>
+          {device.excludeFromTray && (
+            <span title="已从任务栏图标隐藏" className="text-tertiary-ios shrink-0">
+              <EyeOff size={10} />
+            </span>
+          )}
         </div>
 
         <div className="mt-1.5 flex items-center gap-2">
@@ -109,14 +125,16 @@ export const DeviceListRow: React.FC<DeviceListRowProps> = ({
               transition={{ type: 'spring', stiffness: 185, damping: 24 }}
             />
           </div>
-          <span className="text-[10px] text-tertiary-ios truncate max-w-[78px]">
+          <span className="text-[10px] text-tertiary-ios truncate max-w-[82px]">
             {device.isCharging
               ? '充电中'
               : device.isSleeping
                 ? '休眠中'
-                : device.voltageMv
-                  ? `${device.voltageMv}mV`
-                  : device.protocol.split(' ')[0]}
+                : remainText
+                  ? `约剩 ${remainText}`
+                  : device.voltageMv
+                    ? `${device.voltageMv}mV`
+                    : device.protocol.split(' ')[0]}
           </span>
         </div>
       </div>

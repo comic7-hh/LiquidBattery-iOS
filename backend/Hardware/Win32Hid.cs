@@ -6,6 +6,12 @@ using Microsoft.Win32.SafeHandles;
 
 namespace LiquidBattery.Hardware;
 
+public sealed record ConnectedBluetoothDevice(
+    string Mac,
+    string Name,
+    string InstanceId,
+    bool IsBle);
+
 public sealed record HidEndpointInfo(
     string Path,
     ushort VendorId,
@@ -276,6 +282,31 @@ public static class Win32Hid
         public int BatteryLifeTime;
         public int BatteryFullLifeTime;
     }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct DEV_BROADCAST_DEVICEINTERFACE
+    {
+        public int dbcc_size;
+        public int dbcc_devicetype;
+        public int dbcc_reserved;
+        public Guid dbcc_classguid;
+        public short dbcc_name;
+    }
+
+    public const int DBT_DEVTYP_DEVICEINTERFACE = 0x00000005;
+    public const int DEVICE_NOTIFY_WINDOW_HANDLE = 0x00000000;
+
+    // USB device, HID, Bluetooth Radio & Bluetooth LE interface GUIDs for live discovery
+    public static readonly Guid GUID_DEVINTERFACE_USB_DEVICE = new("A5DCBF10-6530-11D2-901F-00C04FB951ED");
+    public static readonly Guid GUID_DEVINTERFACE_HID = new("4D1E55B2-F16F-11CF-88CB-001111000030");
+    public static readonly Guid GUID_BTHPORT_DEVICE_INTERFACE = new("0850302A-B344-4FDA-9BE9-90576B8D46F0");
+    public static readonly Guid GUID_BLUETOOTHLE_DEVICE_INTERFACE = new("781AEE18-7733-4CE4-ADD0-91F41C67B592");
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr RegisterDeviceNotification(IntPtr hRecipient, IntPtr notificationFilter, int flags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool UnregisterDeviceNotification(IntPtr handle);
 
     [DllImport("hid.dll")]
     public static extern void HidD_GetHidGuid(out Guid hidGuid);
@@ -549,6 +580,80 @@ public static class Win32Hid
                 {
                     if (node.DirectConnected == false) continue;
                     results.Add((node.InstanceId, node.Name, node.Battery));
+                }
+            }
+        }
+        finally
+        {
+            SetupDiDestroyDeviceInfoList(devSet);
+        }
+
+        return results;
+    }
+
+    public static IntPtr RegisterInterfaceNotification(IntPtr hwnd, Guid interfaceGuid)
+    {
+        var filter = new DEV_BROADCAST_DEVICEINTERFACE
+        {
+            dbcc_size = Marshal.SizeOf<DEV_BROADCAST_DEVICEINTERFACE>(),
+            dbcc_devicetype = DBT_DEVTYP_DEVICEINTERFACE,
+            dbcc_reserved = 0,
+            dbcc_classguid = interfaceGuid,
+            dbcc_name = 0
+        };
+        IntPtr buffer = Marshal.AllocHGlobal(filter.dbcc_size);
+        try
+        {
+            Marshal.StructureToPtr(filter, buffer, false);
+            return RegisterDeviceNotification(hwnd, buffer, DEVICE_NOTIFY_WINDOW_HANDLE);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    public static List<ConnectedBluetoothDevice> EnumerateConnectedBluetoothDevices()
+    {
+        var results = new List<ConnectedBluetoothDevice>();
+        var seenMacs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        var devSet = SetupDiGetClassDevs(IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, DIGCF_PRESENT | DIGCF_ALLCLASSES);
+        if (devSet == IntPtr.Zero || devSet == new IntPtr(-1)) return results;
+
+        try
+        {
+            var devInfo = new SP_DEVINFO_DATA { cbSize = (uint)Marshal.SizeOf<SP_DEVINFO_DATA>() };
+            var connKey = DEVPKEY_Device_IsConnected;
+            var nameKey = DEVPKEY_NAME;
+            var friendlyKey = DEVPKEY_Device_FriendlyName;
+
+            var boolBuf = new byte[4];
+            var strBuf = new byte[512];
+            var idBuf = new StringBuilder(512);
+
+            for (uint i = 0; SetupDiEnumDeviceInfo(devSet, i, ref devInfo); i++)
+            {
+                idBuf.Clear();
+                if (!SetupDiGetDeviceInstanceId(devSet, ref devInfo, idBuf, (uint)idBuf.Capacity, out _))
+                    continue;
+
+                string instanceId = idBuf.ToString();
+                bool isClassic = instanceId.StartsWith("BTHENUM\\DEV_", StringComparison.OrdinalIgnoreCase);
+                bool isBle = instanceId.StartsWith("BTHLE\\DEV_", StringComparison.OrdinalIgnoreCase);
+                if (!isClassic && !isBle) continue;
+
+                string? mac = ExtractBluetoothMac(instanceId);
+                if (string.IsNullOrEmpty(mac) || !seenMacs.Add(mac)) continue;
+
+                if (SetupDiGetDeviceProperty(devSet, ref devInfo, ref connKey, out _, boolBuf, (uint)boolBuf.Length, out var cReq, 0) &&
+                    cReq >= 1 && boolBuf[0] != 0)
+                {
+                    string name = ReadDeviceName(devSet, ref devInfo, ref friendlyKey, ref nameKey, strBuf);
+                    if (!string.IsNullOrWhiteSpace(name))
+                    {
+                        results.Add(new ConnectedBluetoothDevice(mac, name.Trim(), instanceId, isBle));
+                    }
                 }
             }
         }

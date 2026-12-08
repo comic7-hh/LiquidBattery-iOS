@@ -41,18 +41,15 @@ export const DeviceSymbolIcon: React.FC<IconProps> = ({ kind, size = 24, classNa
             stroke="currentColor"
             strokeWidth="1.95"
           />
-          {/* Row 1 keys */}
           <rect x="6" y="10.2" width="2.4" height="2.2" rx="0.7" fill="currentColor" />
           <rect x="9.6" y="10.2" width="2.4" height="2.2" rx="0.7" fill="currentColor" />
           <rect x="13.2" y="10.2" width="2.4" height="2.2" rx="0.7" fill="currentColor" />
           <rect x="16.8" y="10.2" width="2.4" height="2.2" rx="0.7" fill="currentColor" />
           <rect x="20.2" y="10.2" width="1.8" height="2.2" rx="0.7" fill="currentColor" />
-          {/* Row 2 keys */}
           <rect x="6" y="13.5" width="3" height="2.1" rx="0.7" fill="currentColor" opacity="0.88" />
           <rect x="10.2" y="13.5" width="2.4" height="2.1" rx="0.7" fill="currentColor" opacity="0.88" />
           <rect x="13.8" y="13.5" width="2.4" height="2.1" rx="0.7" fill="currentColor" opacity="0.88" />
           <rect x="17.4" y="13.5" width="4.6" height="2.1" rx="0.7" fill="currentColor" opacity="0.88" />
-          {/* Space bar */}
           <rect x="9.2" y="16.8" width="9.6" height="2" rx="1" fill="currentColor" />
         </svg>
       );
@@ -66,9 +63,7 @@ export const DeviceSymbolIcon: React.FC<IconProps> = ({ kind, size = 24, classNa
             strokeWidth="1.95"
             strokeLinejoin="round"
           />
-          {/* D-pad */}
           <path d="M8.8 11.2V14.8M7 13H10.6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-          {/* Face buttons */}
           <circle cx="19.8" cy="11.8" r="1.1" fill="currentColor" />
           <circle cx="17.8" cy="13.7" r="1.1" fill="currentColor" />
           <circle cx="21.5" cy="13.7" r="1.1" fill="currentColor" />
@@ -87,6 +82,45 @@ export const DeviceSymbolIcon: React.FC<IconProps> = ({ kind, size = 24, classNa
           />
           <rect x="4" y="14.5" width="4.5" height="7.8" rx="2.2" fill="currentColor" />
           <rect x="19.5" y="14.5" width="4.5" height="7.8" rx="2.2" fill="currentColor" />
+        </svg>
+      );
+
+    case 'earbuds':
+      return (
+        <svg width={size} height={size} viewBox="0 0 28 28" fill="none" className={className}>
+          <path
+            d="M8.5 7.2C6.5 7.2 5.2 8.7 5.2 10.6C5.2 12.5 6.4 13.8 8 14V20.2C8 21 8.6 21.6 9.4 21.6C10.2 21.6 10.8 21 10.8 20.2V10.6C10.8 8.7 10.2 7.2 8.5 7.2Z"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M19.5 7.2C21.5 7.2 22.8 8.7 22.8 10.6C22.8 12.5 21.6 13.8 20 14V20.2C20 21 19.4 21.6 18.6 21.6C17.8 21.6 17.2 21 17.2 20.2V10.6C17.2 8.7 17.8 7.2 19.5 7.2Z"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinejoin="round"
+          />
+          <circle cx="8" cy="10.6" r="1.2" fill="currentColor" />
+          <circle cx="20" cy="10.6" r="1.2" fill="currentColor" />
+        </svg>
+      );
+
+    case 'speaker':
+      return (
+        <svg width={size} height={size} viewBox="0 0 28 28" fill="none" className={className}>
+          <rect x="6.5" y="3.8" width="15" height="20.4" rx="3.4" stroke="currentColor" strokeWidth="1.95" />
+          <circle cx="14" cy="9.2" r="2" fill="currentColor" />
+          <circle cx="14" cy="17.2" r="4" stroke="currentColor" strokeWidth="1.85" />
+          <circle cx="14" cy="17.2" r="1.4" fill="currentColor" />
+        </svg>
+      );
+
+    case 'mic':
+      return (
+        <svg width={size} height={size} viewBox="0 0 28 28" fill="none" className={className}>
+          <rect x="10.2" y="4.2" width="7.6" height="12" rx="3.8" stroke="currentColor" strokeWidth="1.95" />
+          <path d="M6.8 13.5C6.8 17.5 10 20.2 14 20.2C18 20.2 21.2 17.5 21.2 13.5" stroke="currentColor" strokeWidth="1.95" strokeLinecap="round" />
+          <path d="M14 20.2V23.8M10.4 23.8H17.6" stroke="currentColor" strokeWidth="1.95" strokeLinecap="round" />
         </svg>
       );
 
@@ -125,10 +159,6 @@ const BUILTIN_IMAGE_MAP: Record<string, string> = {
   enco_free4: './devices/enco_free4.png',
 };
 
-/**
- * Renders either the authentic transparent product photo (or user custom image)
- * or falls back cleanly to the Apple SF Symbols vector silhouette.
- */
 export const DeviceVisual: React.FC<DeviceVisualProps> = ({
   kind,
   imageKey,
